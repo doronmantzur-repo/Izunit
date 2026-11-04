@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>חלוקה לכיתות</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@500;700;900&family=Assistant:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>חלוקה לכיתות</h1>
+      <p class="sub">טוענים את קובץ התלמידות עם 3 הבחירות, בוחרים מספר כיתות, ומקבלים 5 אפשרויות חלוקה שעומדות באילוצים: בחירה ראשונה, לפחות חברה אחת, ומקסימום בתי ספר בכל כיתה.</p>
+    </div>
+  </header>
+
+  <section class="panel" aria-label="הגדרות">
+    <div class="controls">
+      <label class="drop" id="drop" for="file">
+        <input type="file" id="file" accept=".xlsx,.xls,.csv">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>
+        <span><span class="fname" id="fname">בחרו קובץ Excel</span><br><span class="hint" id="fhint">או גררו אותו לכאן</span></span>
+      </label>
+      <label class="f" for="k">מספר כיתות<input type="number" id="k" min="2" max="20" value="7"></label>
+      <label class="f" for="pct">יעד בחירה ראשונה (%)<input type="number" id="pct" min="0" max="100" value="70"></label>
+      <label class="f" for="maxs">מקס' בתי ספר בכיתה<input type="number" id="maxs" min="1" max="30" value="4"></label>
+      <label class="f" for="bal">איזון בתי ספר בכיתה<select id="bal"><option value="0">ללא</option><option value="8">בינוני</option><option value="20" selected>גבוה</option><option value="40">מקסימלי</option></select></label>
+      <button class="primary go" id="go">צור 5 אפשרויות</button>
+    </div>
+    <div class="progress" id="prog" hidden><i></i></div>
+    <p class="notice" id="notice"></p>
+  </section>
+
+  <section id="results"></section>
+</div>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

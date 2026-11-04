@@ -1,0 +1,10 @@
+{
+  "name": "izunit",
+  "version": "1.0.0",
+  "description": "חלוקת תלמידות לכיתות לפי 3 בחירות חברתיות, עם אילוצי בחירה ראשונה, לפחות חברה אחת ומקסימום בתי ספר בכיתה",
+  "private": true,
+  "scripts": {
+    "start": "npx --yes http-server . -p 8080 -o",
+    "test": "node test/engine.test.js"
+  }
+}

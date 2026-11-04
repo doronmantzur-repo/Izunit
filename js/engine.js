@@ -1,0 +1,221 @@
+// ===== Class-split engine v4: school-pattern search (outer) + student placement (inner) =====
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+
+function prepare(students,k){
+  const n=students.length;
+  const idxOf=(arr)=>{const m=new Map();arr.forEach(v=>{if(!m.has(v))m.set(v,m.size)});return m;};
+  const schMap=idxOf(students.map(s=>s.school)), achMap=idxOf(students.map(s=>s.achieve)), oriMap=idxOf(students.map(s=>s.origin));
+  const S=schMap.size,A=achMap.size,O=oriMap.size;
+  const sch=Int32Array.from(students.map(s=>schMap.get(s.school))), ach=Int32Array.from(students.map(s=>achMap.get(s.achieve))), ori=Int32Array.from(students.map(s=>oriMap.get(s.origin)));
+  const ch=students.map(s=>s.choices.filter(c=>c>=0&&c<n));
+  const f1=Int32Array.from(students.map(s=>(s.choices[0]>=0&&s.choices[0]<n)?s.choices[0]:-1));
+  const hasAny=ch.map(c=>c.length>0);
+  const chosenBy=Array.from({length:n},()=>[]);
+  ch.forEach((cs,i)=>cs.forEach(j=>{if(j!==i&&!chosenBy[j].includes(i))chosenBy[j].push(i)}));
+  const achShare=new Float64Array(A),oriShare=new Float64Array(O);
+  ach.forEach(a=>achShare[a]++);ori.forEach(o=>oriShare[o]++);
+  for(let a=0;a<A;a++)achShare[a]/=n;for(let o=0;o<O;o++)oriShare[o]/=n;
+  const total=new Int32Array(S);for(let i=0;i<n;i++)total[sch[i]]++;
+  const lo=Math.floor(n/k),extra=n-lo*k;
+  const cap=new Int32Array(k);for(let c=0;c<k;c++)cap[c]=lo+(c<extra?1:0);
+  return {n,k,S,A,O,sch,ach,ori,ch,f1,hasAny,chosenBy,achShare,oriShare,total,cap};
+}
+
+// max-flow: schools -> allowed classes -> class capacity. returns amounts[X][c] or null
+function flowAmounts(D,allowed){
+  const {S,k,total,cap,n}=D; const N=S+k+2, src=S+k, snk=S+k+1;
+  const C=Array.from({length:N},()=>new Int32Array(N));
+  for(let X=0;X<S;X++){C[src][X]=total[X];for(let c=0;c<k;c++)if(allowed[c*S+X])C[X][S+c]=1e9;}
+  for(let c=0;c<k;c++)C[S+c][snk]=cap[c];
+  let flow=0; const prev=new Int32Array(N);
+  while(true){prev.fill(-1);prev[src]=src;const q=[src];
+    for(let h=0;h<q.length&&prev[snk]<0;h++){const u=q[h];for(let v=0;v<N;v++)if(prev[v]<0&&C[u][v]>0){prev[v]=u;q.push(v);}}
+    if(prev[snk]<0)break;
+    let b=1e9;for(let v=snk;v!==src;v=prev[v])b=Math.min(b,C[prev[v]][v]);
+    for(let v=snk;v!==src;v=prev[v]){C[prev[v]][v]-=b;C[v][prev[v]]+=b;}
+    flow+=b;}
+  if(flow<n)return null;
+  const amt=Array.from({length:S},()=>new Int32Array(k));
+  for(let X=0;X<S;X++)for(let c=0;c<k;c++)if(allowed[c*S+X])amt[X][c]=C[S+c][X];
+  return amt;
+}
+
+// place students so that school X has amt[X][c] students in class c, keeping current placements where possible
+function placeByAmounts(D,amt,prevCls,rnd){
+  const {n,S,k,sch}=D; const cls=new Int32Array(n).fill(-1);
+  const need=amt.map(r=>Int32Array.from(r));
+  const byS=Array.from({length:S},()=>[]);for(let i=0;i<n;i++)byS[sch[i]].push(i);
+  for(let X=0;X<S;X++){const g=byS[X];for(let i=g.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[g[i],g[j]]=[g[j],g[i]];}
+    const rest=[];
+    for(const i of g){const c=prevCls?prevCls[i]:-1;if(c>=0&&need[X][c]>0){cls[i]=c;need[X][c]--;}else rest.push(i);}
+    for(const i of rest){
+      // prefer a class where a friend sits
+      let c=-1;for(const j of D.ch[i]){const cj=cls[j]>=0?cls[j]:(prevCls?prevCls[j]:-1);if(cj>=0&&need[X][cj]>0){c=cj;break;}}
+      if(c<0){for(let t=0;t<k;t++)if(need[X][t]>0){c=t;break;}}
+      cls[i]=c;need[X][c]--;}
+  }
+  return cls;
+}
+
+// inner: SA over students with a fixed school pattern (hard), fixed class sizes (swaps only)
+function inner(D,allowed,cls0,iters,rnd,firstTarget){
+  const {n,k,S,A,O,sch,ach,ori,ch,f1,hasAny,chosenBy,achShare,oriShare}=D; const lo=Math.floor(n/k),hi=Math.ceil(n/k);
+  const cls=Int32Array.from(cls0), size=new Int32Array(k);
+  const achCnt=Array.from({length:k},()=>new Int32Array(A)),oriCnt=Array.from({length:k},()=>new Int32Array(O));
+  const members=Array.from({length:k},()=>[]),pos=new Int32Array(n);
+  for(let i=0;i<n;i++){const c=cls[i];size[c]++;achCnt[c][ach[i]]++;oriCnt[c][ori[i]]++;pos[i]=members[c].length;members[c].push(i);}
+  // school balance inside each class: sum of squared school-group sizes (lower = more even groups)
+  const wS=D.wS||0, schCnt=Array.from({length:k},()=>new Int32Array(S)); let sq=0;
+  for(let i=0;i<n;i++)schCnt[cls[i]][sch[i]]++;
+  for(let c=0;c<k;c++)for(let X=0;X<S;X++)sq+=schCnt[c][X]*schCnt[c][X];
+  const stF=new Int8Array(n),stA=new Int8Array(n),stH=new Int8Array(n);
+  const evalS=i=>{const c=cls[i];let h=0;const cs=ch[i];for(let t=0;t<cs.length;t++)if(cls[cs[t]]===c)h++;stH[i]=h;stA[i]=h>0?1:0;stF[i]=(f1[i]>=0&&cls[f1[i]]===c)?1:0;};
+  let first=0,any=0,hits=0,none=0;
+  for(let i=0;i<n;i++){evalS(i);first+=stF[i];any+=stA[i];hits+=stH[i];if(hasAny[i]&&!stA[i])none++;}
+  const balCls=c=>{let b=0;const z=size[c];for(let a=0;a<A;a++){const d=achCnt[c][a]-z*achShare[a];b+=d*d;}for(let o=0;o<O;o++){const d=oriCnt[c][o]-z*oriShare[o];b+=3*d*d;}return b;};
+  const balArr=new Float64Array(k);let bal=0;for(let c=0;c<k;c++){balArr[c]=balCls(c);bal+=balArr[c];}
+  let P=60;
+  const cost=()=>P*Math.max(0,firstTarget-first)+(400+2*P)*none-12*first-6*any-2*hits+1.5*bal+wS*sq;
+  const aff=[];
+  function move(i,to){const from=cls[i];
+    aff.length=0;aff.push(i);for(const j of chosenBy[i])aff.push(j);
+    for(const j of aff){first-=stF[j];any-=stA[j];hits-=stH[j];if(hasAny[j]&&!stA[j])none--;}
+    bal-=balArr[from]+balArr[to];
+    {const X=sch[i];sq+=2*(schCnt[to][X]-schCnt[from][X])+2;schCnt[from][X]--;schCnt[to][X]++;}
+    achCnt[from][ach[i]]--;achCnt[to][ach[i]]++;oriCnt[from][ori[i]]--;oriCnt[to][ori[i]]++;size[from]--;size[to]++;cls[i]=to;
+    const mf=members[from],last=mf.pop();if(last!==i){mf[pos[i]]=last;pos[last]=pos[i];}pos[i]=members[to].length;members[to].push(i);
+    balArr[from]=balCls(from);balArr[to]=balCls(to);bal+=balArr[from]+balArr[to];
+    for(const j of aff){evalS(j);first+=stF[j];any+=stA[j];hits+=stH[j];if(hasAny[j]&&!stA[j])none++;}}
+  let cur=cost(); const best={cls:Int32Array.from(cls),key:Infinity,soft:Infinity,first,none};
+  const track=()=>{const key=none*1000+Math.max(0,firstTarget-first);const s=-12*first-6*any-2*hits+1.5*bal+wS*sq;
+    if(key<best.key||(key===best.key&&s<best.soft)){best.key=key;best.soft=s;best.cls.set(cls);best.first=first;best.none=none;best.any=any;best.sq=sq;}};
+  track();
+  const T0=20,T1=0.2;
+  for(let it=0;it<iters;it++){
+    const f=it/iters; if(it%1000===0){P=60+f*2500;cur=cost();}
+    const T=T0*Math.pow(T1/T0,f);
+    let i=Math.floor(rnd()*n);
+    if(none>0&&rnd()<0.25){for(let t=0;t<20;t++){const q=Math.floor(rnd()*n);if(hasAny[q]&&!stA[q]){i=q;break;}}}
+    const a=cls[i],X=sch[i];
+    let b=-1;
+    if(rnd()<0.7){const pool=(rnd()<0.75||!chosenBy[i].length)?ch[i]:chosenBy[i];if(pool.length)b=cls[pool[Math.floor(rnd()*pool.length)]];}
+    if(b<0||b===a){b=Math.floor(rnd()*k);if(b===a)continue;}
+    if(!allowed[b*S+X])continue;
+    if(rnd()<0.2&&size[a]>lo&&size[b]<hi){move(i,b);const nc=cost();if(nc<=cur||rnd()<Math.exp((cur-nc)/T)){cur=nc;track();}else move(i,a);continue;}
+    const mb=members[b];let j=-1;
+    for(let t=0;t<10;t++){const q=mb[Math.floor(rnd()*mb.length)];if(allowed[a*S+sch[q]]){j=q;break;}}
+    if(j<0)continue;
+    move(i,b);move(j,a);const nc=cost();
+    if(nc<=cur||rnd()<Math.exp((cur-nc)/T)){cur=nc;track();}else{move(j,b);move(i,a);}
+  }
+  // restore best, then a deterministic repair pass for students with no choice (swaps and 3-cycles)
+  for(let i=0;i<n;i++)if(cls[i]!==best.cls[i])move(i,best.cls[i]);
+  const key=()=>none*100000+Math.max(0,firstTarget-first)*100-first*2-any;
+  let improved=true, rounds=0;
+  while(improved&&none>0&&rounds<6){improved=false;rounds++;
+    const unhappy=[];for(let i=0;i<n;i++)if(hasAny[i]&&!stA[i])unhappy.push(i);
+    for(const i of unhappy){ if(stA[i])continue; const a=cls[i],X=sch[i]; let done=false;
+      const targets=[...new Set(ch[i].map(j=>cls[j]))].filter(b=>b!==a&&allowed[b*S+X]);
+      for(const b of targets){ if(done)break; const k0=key();
+        // 2-swap
+        for(const j of members[b].slice()){ if(!allowed[a*S+sch[j]])continue;
+          move(i,b);move(j,a); if(key()<k0){done=true;improved=true;break;} move(j,b);move(i,a);}
+        if(done)break;
+        // 3-cycle i:a->b, j:b->c, l:c->a
+        for(let c=0;c<k&&!done;c++){ if(c===a||c===b)continue;
+          for(const j of members[b].slice()){ if(done)break; if(!allowed[c*S+sch[j]])continue;
+            for(const l of members[c].slice()){ if(!allowed[a*S+sch[l]])continue;
+              move(i,b);move(j,c);move(l,a); if(key()<k0){done=true;improved=true;break;}
+              move(l,c);move(j,b);move(i,a);}}}
+      }
+    }
+  }
+  track();
+  return best;
+}
+
+function solveSplit(students,opts){
+  const k=opts.k,maxS=opts.maxSchools,rnd=mulberry32(opts.seed||1);
+  const D=prepare(students,k); D.wS=opts.schoolBalance||0; const {n,S,total,sch,ch}=D;
+  const firstTarget=Math.min(Math.ceil(n*opts.firstPct/100),Array.from(D.f1).filter(x=>x>=0).length);
+  const budget=opts.budget||1.0; // scales work
+  // school affinity (how many choices link X and Y), first choice weighted
+  const aff=Array.from({length:S},()=>new Float64Array(S));
+  for(let i=0;i<n;i++)ch[i].forEach((j,t)=>{const w=(students[i].choices[0]===j)?3:1;aff[sch[i]][sch[j]]+=w;aff[sch[j]][sch[i]]+=w;});
+  // ---- initial pattern ----
+  const effMax=Math.min(maxS,S);
+  let allowed=new Uint8Array(k*S);
+  {
+    // copies per school: proportional to size, at least 1, total = k*effMax
+    const slots=k*effMax; const copies=new Int32Array(S);
+    for(let X=0;X<S;X++)copies[X]=Math.max(1,Math.ceil(total[X]/D.cap[0]));
+    let used=copies.reduce((a,b)=>a+b,0);
+    const ordBig=[...Array(S).keys()].sort((x,y)=>total[y]-total[x]);
+    if(D.wS>0){
+      // aim for groups of about a class/maxS each: hand out remaining slots to the school with the largest group per copy
+      const ideal=D.cap[0]/effMax;
+      while(used<slots){let bx=-1,bv=0;for(const X of ordBig){const per=total[X]/copies[X];if(copies[X]<k&&per>=ideal*0.6&&per>bv){bv=per;bx=X;}}if(bx<0)break;copies[bx]++;used++;}
+    }
+    while(used<slots){let moved=false;for(const X of ordBig){if(used>=slots)break;if(copies[X]<k&&total[X]>=copies[X]*2){copies[X]++;used++;moved=true;}}if(!moved)break;}
+    // assign copies to classes: big schools first, each copy to the class with fewest schools (random tie), prefer classes holding affine schools
+    const nS=new Int32Array(k);
+    const order=[...Array(S).keys()].sort((x,y)=>copies[y]-copies[x]||total[y]-total[x]||rnd()-0.5);
+    for(const X of order){for(let r=0;r<copies[X];r++){
+      let bc=-1,bv=-Infinity;
+      for(let c=0;c<k;c++){if(allowed[c*S+X]||nS[c]>=effMax)continue;let v=-10*nS[c]+rnd();for(let Y=0;Y<S;Y++)if(allowed[c*S+Y])v+=aff[X][Y]/(total[Y]+1);if(v>bv){bv=v;bc=c;}}
+      if(bc<0)break; allowed[bc*S+X]=1;nS[bc]++;}}
+  }
+  let amt=flowAmounts(D,allowed);
+  if(!amt){ // fall back: allow everything (cap cannot be met) — should not happen often
+    allowed.fill(1);amt=flowAmounts(D,allowed);}
+  let cls=placeByAmounts(D,amt,null,rnd);
+  const innerIters=Math.round(60000*budget);
+  let curRes=inner(D,allowed,cls,innerIters*2,rnd,firstTarget);
+  const val=r=>r.none*1000+Math.max(0,firstTarget-r.first)*10-r.first-0.5*r.any+D.wS*r.sq/12;
+  let curVal=val(curRes), best={allowed:Uint8Array.from(allowed),res:curRes,val:curVal};
+  const outer=Math.round(45*budget);
+  for(let o=0;o<outer;o++){
+    if(opts.onProgress)opts.onProgress(0.85*o/outer);
+    // mutate: in a class, replace one school with another
+    const al=Uint8Array.from(allowed);
+    const c=Math.floor(rnd()*k);
+    const inC=[],outC=[];for(let X=0;X<S;X++)(al[c*S+X]?inC:outC).push(X);
+    const mode=rnd();
+    if(mode<0.15&&inC.length>1){ // drop one
+      al[c*S+inC[Math.floor(rnd()*inC.length)]]=0;
+    } else if(inC.length<effMax&&outC.length){ // add one
+      al[c*S+outC[Math.floor(rnd()*outC.length)]]=1;
+    } else if(outC.length){ // swap: prefer adding a school that unhappy students here are linked to
+      const wOut=outC.map(Y=>{let w=0.5;for(let i=0;i<n;i++)if(curRes.cls[i]===c)for(const j of ch[i])if(sch[j]===Y)w++;return w;});
+      let r=rnd()*wOut.reduce((a,b)=>a+b,0),Y=outC[0];for(let t=0;t<outC.length;t++){r-=wOut[t];if(r<=0){Y=outC[t];break;}}
+      const X=inC[Math.floor(rnd()*inC.length)];
+      al[c*S+X]=0;al[c*S+Y]=1;
+      if(rnd()<0.3){ // paired swap in another class keeps copies balanced
+        const c2=Math.floor(rnd()*k);if(c2!==c&&al[c2*S+Y]&&!al[c2*S+X]){al[c2*S+Y]=0;al[c2*S+X]=1;}}
+    }
+    const am=flowAmounts(D,al); if(!am)continue;
+    const cl=placeByAmounts(D,am,curRes.cls,rnd);
+    const r=inner(D,al,cl,innerIters,rnd,firstTarget); const v=val(r);
+    if(v<=curVal||rnd()<Math.exp((curVal-v)/(8*(1-o/outer)+0.5))){allowed=al;curRes=r;curVal=v;
+      if(v<best.val)best={allowed:Uint8Array.from(al),res:r,val:v};}
+  }
+  // final polish on the best pattern
+  const fin=inner(D,best.allowed,best.res.cls,Math.round(600000*budget),rnd,firstTarget);
+  if(opts.onProgress)opts.onProgress(1);
+  const pick=val(fin)<=best.val?fin:best.res;
+  return {assign:Array.from(pick.cls)};
+}
+
+function evaluateSplit(students,assign,k){
+  const n=students.length;let first=0,any=0;
+  const per=students.map((s,i)=>{const got=s.choices.map(c=>c>=0&&c<n&&assign[c]===assign[i]);if(got[0])first++;if(got.some(Boolean))any++;return got;});
+  const classes=Array.from({length:k},()=>[]);assign.forEach((c,i)=>classes[c].push(i));
+  return {first,any,n,per,classes};
+}
+function scoreSplit(students,assign,k,maxS,pct){
+  const e=evaluateSplit(students,assign,k);const n=students.length;
+  const exc=e.classes.reduce((t,c)=>t+Math.max(0,new Set(c.map(i=>students[i].school)).size-maxS),0);
+  const need=Math.ceil(n*pct/100);
+  return {score:-1e6*exc-1e4*(n-e.any)-1e3*Math.max(0,need-e.first)+10*e.first+5*e.any};
+}
+if(typeof module!=='undefined')module.exports={solveSplit,evaluateSplit,scoreSplit};
