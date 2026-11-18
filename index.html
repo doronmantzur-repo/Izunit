@@ -30,6 +30,18 @@
       <label class="f" for="bal">איזון בתי ספר בכיתה<select id="bal"><option value="0">ללא</option><option value="8">בינוני</option><option value="20" selected>גבוה</option><option value="40">מקסימלי</option></select></label>
       <button class="primary go" id="go">צור 5 אפשרויות</button>
     </div>
+    <div class="req">
+      <h2>אילוצים אישיים</h2>
+      <p class="req-hint">תלמידה שמוגדר לה אילוץ תשובץ תמיד עם הבחירות שסומנו, בכל 5 האפשרויות.</p>
+      <div class="req-form">
+        <label class="f" for="reqStudent">תלמידה<input type="text" id="reqStudent" list="reqStudents" placeholder="הקלידו שם או מספר" autocomplete="off"></label>
+        <datalist id="reqStudents"></datalist>
+        <fieldset class="req-picks" id="reqPicks" disabled><legend>בחירות שחובה לקבל</legend><div id="reqPickList"></div></fieldset>
+        <button id="reqAdd" type="button" disabled>הוספת אילוץ</button>
+      </div>
+      <p class="notice err" id="reqMsg" hidden></p>
+      <ul class="req-list" id="reqList"></ul>
+    </div>
     <div class="progress" id="prog" hidden><i></i></div>
     <p class="notice" id="notice"></p>
   </section>

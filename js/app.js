@@ -1,11 +1,12 @@
 (function(){
 const $=s=>document.querySelector(s);
 // engine functions come from js/engine.js; the worker is built from their source so it also runs from file://
-const ENGINE=[mulberry32,prepare,flowAmounts,placeByAmounts,inner,solveSplit,evaluateSplit,scoreSplit].map(f=>f.toString()).join('\n');
+const ENGINE=[mulberry32,prepare,requiredBlocks,packBlocks,planRequired,flowAmounts,placeByAmounts,inner,solveSplit,evaluateSplit,scoreSplit].map(f=>f.toString()).join('\n');
 
 let data=null;      // {students:[...], source:'file'|'sample', name}
 let results=null;   // [{assign, stats}]
 let current=0;
+let required=[];    // personal constraints: [{i:student index, picks:[choice positions]}]
 
 // ---------- parsing ----------
 const norm=v=>String(v??'').replace(/[״"׳']/g,'').replace(/\s+/g,' ').trim();
@@ -69,6 +70,7 @@ function loadFile(file){
       const p=parseRows(rows);
       workers.forEach(w=>w.terminate());workers=[];$('#go').disabled=false;$('#prog').hidden=true;
       data={students:p.students,source:'file',name:file.name};
+      resetRequired();
       $('#fname').textContent=file.name;
       $('#fhint').textContent=`${p.students.length} תלמידות · ${new Set(p.students.map(s=>s.school)).size} בתי ספר`;
       let msg=`נטען: ${p.students.length} תלמידות.`;
@@ -97,22 +99,75 @@ function sampleData(){
   return {students:st,source:'sample',name:'נתוני דוגמה'};
 }
 
+// ---------- personal constraints ----------
+const fullName=i=>`${data.students[i].last} ${data.students[i].first}`;
+const studentLabel=i=>{const s=data.students[i];return `${s.id}. ${s.last} ${s.first} · ${s.school}`;};
+const readK=()=>Math.max(2,Math.min(data.students.length,parseInt($('#k').value)||7));
+const readMaxS=()=>Math.max(1,parseInt($('#maxs').value)||4);
+let reqIndex=new Map(); // student label -> student index
+
+function requiredProblem(list,k,maxS){
+  const p=planRequired(data.students,k,maxS,list,null);
+  if(p.ok)return '';
+  const names=p.block?p.block.map(fullName).join(', '):'';
+  if(p.code==='size')return `${p.block.length} תלמידות חייבות להיות יחד (${names}), אבל בכיתה יש מקום ל-${p.cap} בלבד.`;
+  if(p.code==='schools')return `התלמידות שחייבות להיות יחד (${names}) מגיעות מ-${p.schools} בתי ספר, והמקסימום בכיתה הוא ${maxS}.`;
+  return 'אי אפשר לשבץ את כל האילוצים האישיים יחד עם מספר הכיתות ומגבלת בתי הספר שנבחרו.';
+}
+function reqMessage(t){const m=$('#reqMsg');m.textContent=t||'';m.hidden=!t;}
+function selectedStudent(){const i=reqIndex.get($('#reqStudent').value.trim());return i==null?-1:i;}
+function renderReqPicks(){
+  const i=selectedStudent(),box=$('#reqPickList');
+  $('#reqPicks').disabled=i<0;
+  if(i<0){box.innerHTML='<span class="req-hint" style="margin:0">בחרו תלמידה כדי לראות את הבחירות שלה</span>';$('#reqAdd').disabled=true;return;}
+  const cur=required.find(r=>r.i===i),st=data.students[i];
+  box.innerHTML=st.choices.map((j,t)=>j>=0
+    ?`<label><input type="checkbox" value="${t}"${cur&&cur.picks.includes(t)?' checked':''}>בחירה ${t+1}: ${esc(fullName(j))}</label>`
+    :`<label class="off"><input type="checkbox" disabled>בחירה ${t+1}: אין</label>`).join('');
+  updateReqAdd();
+}
+function updateReqAdd(){$('#reqAdd').disabled=selectedStudent()<0||!document.querySelector('#reqPickList input:checked');}
+function renderReqList(){
+  $('#reqList').innerHTML=required.map((r,x)=>`<li><span><b>${esc(fullName(r.i))}</b> חייבת לקבל: ${r.picks.map(t=>`בחירה ${t+1} (${esc(fullName(data.students[r.i].choices[t]))})`).join(', ')}</span><button type="button" data-r="${x}">הסרה</button></li>`).join('');
+}
+function requiredChanged(){
+  renderReqList();
+  if(results)note('האילוצים האישיים השתנו. לחצו "צור 5 אפשרויות" כדי לחשב מחדש.');
+}
+function addRequired(){
+  const i=selectedStudent();if(i<0)return;
+  const picks=[...document.querySelectorAll('#reqPickList input:checked')].map(c=>+c.value);
+  const next=required.filter(r=>r.i!==i).concat({i,picks});
+  const problem=requiredProblem(next,readK(),readMaxS());
+  reqMessage(problem);
+  if(problem)return;
+  required=next;$('#reqStudent').value='';renderReqPicks();requiredChanged();
+}
+function resetRequired(){
+  required=[];reqIndex=new Map(data.students.map((s,i)=>[studentLabel(i),i]));
+  $('#reqStudents').innerHTML=data.students.map((s,i)=>`<option value="${esc(studentLabel(i))}"></option>`).join('');
+  $('#reqStudent').value='';reqMessage('');renderReqPicks();renderReqList();
+}
+
 // ---------- run ----------
 function note(t,err){const n=$('#notice');n.textContent=t;n.classList.toggle('err',!!err);}
 let workers=[];
 function run(){
   if(!data){note('קודם טוענים קובץ.',true);return;}
-  const k=Math.max(2,Math.min(data.students.length,parseInt($('#k').value)||7));
+  const k=readK();
   const pct=Math.max(0,Math.min(100,+$('#pct').value||0));
-  const maxS=Math.max(1,parseInt($('#maxs').value)||4);
+  const maxS=readMaxS();
   const bal=+$('#bal').value||0;
+  const problem=requiredProblem(required,k,maxS);
+  if(problem){note(problem,true);return;}
+  const req=required.map(r=>({i:r.i,picks:[...r.picks]}));
   workers.forEach(w=>w.terminate());workers=[];
   const N=5, prog=new Array(N).fill(0), out=new Array(N);
   const bar=$('#prog'); bar.hidden=false; bar.firstElementChild.style.width='0%';
   $('#go').disabled=true; note('מחשב 5 אפשרויות חלוקה… זה לוקח בדרך כלל עד חצי דקה.');
   const plain=data.students.map(s=>({school:s.school,achieve:s.achieve,origin:s.origin,choices:s.choices}));
   const src=ENGINE+`\nonmessage=e=>{const d=e.data;let best=null;
-    for(let r=0;r<d.restarts;r++){const res=solveSplit(d.students,{k:d.k,maxSchools:d.maxS,firstPct:d.pct,schoolBalance:d.bal,seed:d.seed*101+r,
+    for(let r=0;r<d.restarts;r++){const res=solveSplit(d.students,{k:d.k,maxSchools:d.maxS,firstPct:d.pct,schoolBalance:d.bal,required:d.req,seed:d.seed*101+r,
       onProgress:p=>postMessage({p:(r+p)/d.restarts})});
       const sc=scoreSplit(d.students,res.assign,d.k,d.maxS,d.pct); if(!best||sc.score>best.score)best={assign:res.assign,score:sc.score};}
     postMessage({done:true,assign:best.assign});};`;
@@ -124,14 +179,14 @@ function run(){
     w.onmessage=e=>{
       if(e.data.p!=null){prog[o]=e.data.p;bar.firstElementChild.style.width=(prog.reduce((a,b)=>a+b,0)/N*100)+'%';}
       if(e.data.done){out[o]=e.data.assign;prog[o]=1;w.terminate();done++;
-        if(done===N){finish(out,k,pct,maxS);URL.revokeObjectURL(url);}}
+        if(done===N){finish(out,k,pct,maxS,req);URL.revokeObjectURL(url);}}
     };
     w.onerror=err=>{note('שגיאה בחישוב: '+err.message,true);$('#go').disabled=false;};
-    w.postMessage({students:plain,k,maxS,pct,bal,seed:seeds[o],restarts:2});
+    w.postMessage({students:plain,k,maxS,pct,bal,req,seed:seeds[o],restarts:2});
   }
 }
-function finish(out,k,pct,maxS){
-  results=out.map(a=>({assign:a,...analyze(a,k,pct,maxS)}));
+function finish(out,k,pct,maxS,req){
+  results=out.map(a=>({assign:a,...analyze(a,k,pct,maxS,req)}));
   results.sort((x,y)=>y.score-x.score);
   results.forEach((r,i)=>r.label='אפשרות '+(i+1));
   current=0; $('#go').disabled=false; $('#prog').hidden=true;
@@ -141,7 +196,7 @@ function finish(out,k,pct,maxS){
 }
 
 // ---------- analysis ----------
-function analyze(assign,k,pct,maxS){
+function analyze(assign,k,pct,maxS,req){
   const st=data.students, n=st.length;
   const e=evaluateSplit(st,assign,k);
   const sc=scoreSplit(st,assign,k,maxS,pct);
@@ -153,7 +208,8 @@ function analyze(assign,k,pct,maxS){
   const noChoice=st.map((s,i)=>i).filter(i=>st[i].choices.every(c=>c<0));
   const noneList=st.map((s,i)=>i).filter(i=>!e.per[i].some(Boolean)&&!noChoice.includes(i));
   const fOk=firstPct+1e-9>=pct, aOk=noneList.length===0, sOk=maxSch<=maxS;
-  return {per:e.per,classes,first:e.first,any:e.any,n,firstPct,anyPct,maxSch,noneList,fOk,aOk,sOk,allOk:fOk&&aOk&&sOk,noChoice,score:sc.score,pct,maxS,k,topShare:classes.reduce((t,c)=>t+Math.max(...c.schools.values())/c.idx.length,0)/classes.length*100};
+  const reqList=req.map(r=>({i:r.i,picks:r.picks,ok:r.picks.every(t=>e.per[r.i][t])})), rOk=reqList.every(r=>r.ok);
+  return {per:e.per,classes,first:e.first,any:e.any,n,firstPct,anyPct,maxSch,noneList,fOk,aOk,sOk,reqList,allOk:fOk&&aOk&&sOk&&rOk,noChoice,score:sc.score,pct,maxS,k,topShare:classes.reduce((t,c)=>t+Math.max(...c.schools.values())/c.idx.length,0)/classes.length*100};
 }
 
 // ---------- rendering ----------
@@ -216,6 +272,7 @@ function renderResults(){
     ${kpi('מקסימום בתי ספר בכיתה',r.maxSch,`מותר עד ${r.maxS}`,r.sOk)}
     ${kpi('הקבוצה הגדולה מבי"ס אחד',fmt(r.topShare)+'%',`ממוצע לכיתה · נמוך יותר = מאוזן יותר · ${r.k} כיתות של ${Math.min(...r.classes.map(c=>c.idx.length))}–${Math.max(...r.classes.map(c=>c.idx.length))}`,null)}
   </div>`;
+  if(r.reqList.length)html+=`<div class="panel"><b>אילוצים אישיים</b><ul class="req-result">${r.reqList.map(q=>`<li><span class="chip ${q.ok?'ok':'no'}">${q.ok?'✓ הושג':'✗ לא הושג'}</span><span>${esc(fullName(q.i))}: ${q.picks.map(t=>`בחירה ${t+1} (${esc(fullName(st[q.i].choices[t]))})`).join(', ')}</span></li>`).join('')}</ul></div>`;
   if(r.noChoice.length)html+=`<div class="panel"><b>תלמידות שאין להן בחירות בקובץ</b> (לא נספרות ביעד של לפחות בחירה אחת): ${r.noChoice.map(i=>esc(`${st[i].id}. ${st[i].last} ${st[i].first} (${st[i].school})`)).join(' · ')}</div>`;
   if(r.noneList.length)html+=`<div class="panel"><b>תלמידות שלא קיבלו אף בחירה:</b> ${r.noneList.map(i=>esc(`${st[i].id}. ${st[i].last} ${st[i].first}`)).join(' · ')}</div>`;
   html+=`<div class="charts">${stackChart('הישגים לימודיים בכל כיתה',r.classes,'ach','ach')}${stackChart('בית ספר נוכחי בכל כיתה',r.classes,'schools','sch')}${stackChart('מוצא בכל כיתה',r.classes,'ori','ori')}</div>`;
@@ -226,12 +283,12 @@ function renderResults(){
     html+=`<tr><td><b>כיתה ${ci+1}</b></td><td>${z}</td><td>${fmt(f/z*100)}%</td><td>${fmt(a/z*100)}%</td><td>${fmt(Math.max(...c.schools.values())/z*100)}%</td>${achK.map(k=>`<td>${c.ach.get(k)||0} (${fmt((c.ach.get(k)||0)/z*100)}%)</td>`).join('')}${oriK.map(k=>`<td>${c.ori.get(k)||0}</td>`).join('')}<td style="white-space:normal;min-width:220px">${[...c.schools.entries()].sort((x,y)=>y[1]-x[1]).map(([s,v])=>`${esc(s)} ${v}`).join(' · ')}</td></tr>`;});
   html+='</tbody></table></div>';
   // rosters
-  html+='<div><h2 style="margin:4px 0 4px">שיבוץ התלמידות</h2><p class="notice" style="margin:0 0 12px">ליד כל תלמידה: <span class="pk y">1</span> <span class="pk y">2</span> <span class="pk y">3</span> בירוק = הבחירה נמצאת איתה בכיתה, באפור = לא. <span class="pk none">אין</span> = אף בחירה לא בכיתה. מעבר עם העכבר מראה את שם החברה.</p></div><div class="classes">';
+  html+='<div><h2 style="margin:4px 0 4px">שיבוץ התלמידות</h2><p class="notice" style="margin:0 0 12px">ליד כל תלמידה: <span class="pk y">1</span> <span class="pk y">2</span> <span class="pk y">3</span> בירוק = הבחירה נמצאת איתה בכיתה, באפור = לא. <span class="pk none">אין</span> = אף בחירה לא בכיתה. <span class="pk y must">1</span> במסגרת = בחירת חובה מאילוץ אישי. מעבר עם העכבר מראה את שם החברה.</p></div><div class="classes">';
   r.classes.forEach((c,ci)=>{
     const list=[...c.idx].sort((a,b)=>st[a].last.localeCompare(st[b].last,'he')||st[a].first.localeCompare(st[b].first,'he'));
     html+=`<article class="cls"><header><h3>כיתה ${ci+1}</h3><span class="meta">${c.idx.length} תלמידות · ${c.schools.size} בתי ספר</span></header><ol>`;
-    list.forEach(i=>{const s=st[i],p=r.per[i];
-      const pk=p.some(Boolean)?p.map((g,t)=>s.choices[t]>=0?`<span class="pk ${g?'y':''}" title="בחירה ${t+1}: ${esc(st[s.choices[t]].last+' '+st[s.choices[t]].first)}${g?' — באותה כיתה':''}">${t+1}</span>`:'').join(''):'<span class="pk none">אין</span>';
+    list.forEach(i=>{const s=st[i],p=r.per[i],must=(r.reqList.find(q=>q.i===i)||{picks:[]}).picks;
+      const pk=p.some(Boolean)?p.map((g,t)=>s.choices[t]>=0?`<span class="pk ${g?'y':''} ${must.includes(t)?'must':''}" title="בחירה ${t+1}${must.includes(t)?' (חובה)':''}: ${esc(st[s.choices[t]].last+' '+st[s.choices[t]].first)}${g?' — באותה כיתה':''}">${t+1}</span>`:'').join(''):'<span class="pk none">אין</span>';
       html+=`<li><span class="n">${esc(s.id)}</span><span class="nm">${esc(s.last)} ${esc(s.first)} <span class="sc">· ${esc(s.school)}</span></span><span class="picks">${pk}</span></li>`;});
     html+='</ol></article>';});
   html+='</div></div>';
@@ -263,9 +320,14 @@ $('#file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.
 ['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over');}));
 drop.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)loadFile(f);});
 $('#go').addEventListener('click',run);
+$('#reqStudent').addEventListener('input',()=>{reqMessage('');renderReqPicks();});
+$('#reqPickList').addEventListener('change',updateReqAdd);
+$('#reqAdd').addEventListener('click',addRequired);
+$('#reqList').addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b)return;required.splice(+b.dataset.r,1);reqMessage('');renderReqPicks();requiredChanged();});
 
 // open in a working state with fictional sample data
 data=sampleData();
+resetRequired();
 $('#fname').textContent='נתוני דוגמה (בדויים)';
 $('#fhint').textContent='בחרו קובץ כדי לעבוד עם הרשימה שלכם';
 note('מוצגים נתוני דוגמה בדויים. טענו את קובץ התלמידות שלכם כדי לחלק אותן.');
