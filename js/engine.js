@@ -63,7 +63,7 @@ function checkShare(students,k,maxS,pct,minG){
 }
 
 // assign blocks to classes within class capacity, the school limit and the per-school cap (backtracking). returns class per block or null
-function packBlocks(students,blocks,cap,maxS,rnd,capS,fixed,oriHi,big){
+function packBlocks(students,blocks,cap,maxS,rnd,capS,fixed,oriHi,big,conflict){
   const k=cap.length,m=blocks.length,out=new Int32Array(m).fill(-1),load=new Int32Array(k),sm=Math.min(smallGroup(),capS);
   const inCls=Array.from({length:k},()=>new Map()),oriIn=Array.from({length:k},()=>new Map());
   const order=[...Array(m).keys()].sort((a,b)=>(fixed[b]>=0)-(fixed[a]>=0)||blocks[b].length-blocks[a].length);
@@ -77,6 +77,7 @@ function packBlocks(students,blocks,cap,maxS,rnd,capS,fixed,oriHi,big){
     cs.sort((x,y)=>added(x)-added(y)||load[x]-load[y]);
     const emptyTried=new Set();
     for(const c of cs){
+      if(conflict[order[t]].some(u=>out[u]===c))continue;
       if(load[c]+b.length>cap[c])continue;
       if(load[c]===0&&fixed[order[t]]<0){if(emptyTried.has(cap[c]))continue;emptyTried.add(cap[c]);}
       const thr=X=>big.has(X)?0:sm;
@@ -97,7 +98,7 @@ function packBlocks(students,blocks,cap,maxS,rnd,capS,fixed,oriHi,big){
 
 // check the personal constraints and the hearing class can be met. {ok:true,blocks,blockCls,fixed} or {ok:false,code:'size'|'schools'|'share'|'pack',hearing,...}
 // the block holding the students with a hearing difficulty is fixed to class 1 (index 0), the hearing class
-function planRequired(students,k,maxS,required,rnd,pct,minG){
+function planRequired(students,k,maxS,required,rnd,pct,minG,apart){
   const n=students.length,lo=Math.floor(n/k),extra=n-lo*k;
   const cap=Array.from({length:k},(_,c)=>lo+(c<extra?1:0));
   const blocks=requiredBlocks(students,required),capS=shareCap(n,k,pct);
@@ -106,6 +107,12 @@ function planRequired(students,k,maxS,required,rnd,pct,minG){
   const schTot=new Map();students.forEach(s=>schTot.set(s.school,(schTot.get(s.school)||0)+1));
   const big=new Set([...schTot].filter(([X,t])=>bigSchool(t,minG)).map(([X])=>X));
   const fixed=blocks.map(b=>b.some(i=>students[i].hearing)?0:-1);
+  // students who must not share a class: impossible inside one block; blocks holding such a pair are kept apart
+  const blockOf=new Int32Array(n).fill(-1);blocks.forEach((b,x)=>b.forEach(i=>{blockOf[i]=x;}));
+  const conflict=blocks.map(()=>[]);
+  for(const {i,j} of apart||[]){const bi=blockOf[i],bj=blockOf[j];
+    if(bi>=0&&bi===bj)return {ok:false,code:'apart',i,j,block:blocks[bi],hearing:fixed[bi]>=0};
+    if(bi>=0&&bj>=0){conflict[bi].push(bj);conflict[bj].push(bi);}}
   for(const [x,block] of blocks.entries()){
     const hearing=fixed[x]>=0;
     if(block.length>cap[0])return {ok:false,code:'size',block,cap:cap[0],hearing};
@@ -117,7 +124,7 @@ function planRequired(students,k,maxS,required,rnd,pct,minG){
     for(const [o,h] of oriHi){const v=block.filter(i=>students[i].origin===o).length;if(v>h)return {ok:false,code:'origin',block,origin:o,count:v,max:h,hearing};}
   }
   // the deterministic pass is the one the UI validates with, so a valid plan is never lost to random order
-  const blockCls=(rnd&&packBlocks(students,blocks,cap,maxS,rnd,capS,fixed,oriHi,big))||packBlocks(students,blocks,cap,maxS,null,capS,fixed,oriHi,big);
+  const blockCls=(rnd&&packBlocks(students,blocks,cap,maxS,rnd,capS,fixed,oriHi,big,conflict))||packBlocks(students,blocks,cap,maxS,null,capS,fixed,oriHi,big,conflict);
   return blockCls?{ok:true,blocks,blockCls,fixed}:{ok:false,code:'pack',hearing:fixed.some(f=>f>=0)};
 }
 
@@ -191,7 +198,10 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
   const oc=[];for(let o=0;o<O;o++)if(D.oCons[o])oc.push(o);
   const oV=()=>{let v=0;for(const o of oc)for(let c=0;c<k;c++){const x=oriCnt[c][o];if(x>D.oHi[o])v+=x-D.oHi[o];else if(x<D.oLo[o])v+=D.oLo[o]-x;}return v;};
   let P=60;
-  const cost=()=>1e6*oV()+P*Math.max(0,firstTarget-first)+(400+2*P)*none-12*first-6*any-2*hits+wB*bal+wS*sq;
+  // students who must not share a class
+  const pairs=D.apartPairs,en=D.enemies;
+  const aV=()=>{let v=0;for(const [x,y] of pairs)if(cls[x]===cls[y])v++;return v;};
+  const cost=()=>1e6*(oV()+aV())+P*Math.max(0,firstTarget-first)+(400+2*P)*none-12*first-6*any-2*hits+wB*bal+wS*sq;
   const aff=[];
   function move(i,to){const from=cls[i];
     aff.length=0;aff.push(i);for(const j of chosenBy[i])aff.push(j);
@@ -217,8 +227,20 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
       if(!done)break;}
   }
   if(oc.length)fixOrigin();
+  // move one of each pair that shares a class, swapping with a same-origin student so origin counts stay put
+  function fixApart(){
+    for(let guard=0;guard<200;guard++){let done=false;
+      for(const [x0,y0] of pairs){if(cls[x0]!==cls[y0])continue;
+        for(const x of [x0,y0]){if(done||locked[x])continue;const a=cls[x],X=sch[x];
+          for(let b=0;b<k&&!done;b++){if(b===a||en[x].some(e=>cls[e]===b))continue;
+            for(const j of members[b]){if(locked[j]||ori[j]!==ori[x]||!swapOk(a,b,X,sch[j])||en[j].some(e=>cls[e]===a&&e!==x))continue;
+              move(x,b);move(j,a);done=true;break;}}}
+        if(done)break;}
+      if(!done)break;}
+  }
+  if(pairs.length)fixApart();
   let cur=cost(); const best={cls:Int32Array.from(cls),key:Infinity,soft:Infinity,first,none};
-  const track=()=>{const ov=oc.length?oV():0,key=ov*1e9+none*(n+1)+Math.max(0,firstTarget-first);const s=-12*first-6*any-2*hits+wB*bal+wS*sq;
+  const track=()=>{const ov=(oc.length?oV():0)+aV(),key=ov*1e9+none*(n+1)+Math.max(0,firstTarget-first);const s=-12*first-6*any-2*hits+wB*bal+wS*sq;
     if(key<best.key||(key===best.key&&s<best.soft)){best.key=key;best.soft=s;best.cls.set(cls);best.first=first;best.none=none;best.any=any;best.sq=sq;best.oV=ov;}};
   track();
   const T0=20,T1=0.2;
@@ -247,7 +269,7 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
   // a move that pushes a school group over the cap is never kept
   const capOver=()=>{let o=0;for(let c=0;c<k;c++)for(let X=0;X<S;X++){const l=lim(c,X),x=schCnt[c][X];if(x>l)o+=x-l;if(D.big[X]&&allowed[c*S+X]&&x<D.minG)o+=D.minG-x;}return o;};
   const canAdd=(c,X)=>schCnt[c][X]<lim(c,X);
-  const key=()=>(capOver()+(oc.length?oV():0))*1e12+none*1e7+Math.max(0,firstTarget-first)*100-first*2-any;
+  const key=()=>(capOver()+(oc.length?oV():0)+aV())*1e12+none*1e7+Math.max(0,firstTarget-first)*100-first*2-any;
   // v can leave its class without leaving a classmate who relies on v alone
   const canLeave=v=>{for(const w of chosenBy[v])if(cls[w]===cls[v]&&stH[w]===1)return false;return true;};
   // chain: i moves a->b, then one student per class moves on (each into a class where she has a friend) until someone fills the gap in a
@@ -307,7 +329,9 @@ function solveSplit(students,opts){
   if(!share.ok)throw new Error('school share cannot be met: '+share.code);
   D.capS=share.capS; D.small=Math.min(smallGroup(),D.capS);
   D.minG=opts.minGroup||0; D.big=Uint8Array.from(total,t=>bigSchool(t,D.minG)?1:0);
-  const plan=planRequired(students,k,maxS,opts.required,rnd,opts.maxShare,opts.minGroup);
+  const apart=(opts.apart||[]).filter(p=>p.i!==p.j&&p.i>=0&&p.j>=0&&p.i<n&&p.j<n);
+  D.apartPairs=apart.map(p=>[p.i,p.j]);D.enemies=Array.from({length:n},()=>[]);apart.forEach(({i,j})=>{D.enemies[i].push(j);D.enemies[j].push(i);});
+  const plan=planRequired(students,k,maxS,opts.required,rnd,opts.maxShare,opts.minGroup,apart);
   if(!plan.ok)throw new Error('personal constraints cannot be met: '+plan.code);
   const blocks=plan.blocks,fixedB=plan.fixed; let curBC=plan.blockCls;
   D.locked=new Uint8Array(n);blocks.forEach(b=>b.forEach(i=>{D.locked[i]=1;}));
@@ -379,6 +403,7 @@ function solveSplit(students,opts){
       const t=Math.floor(rnd()*blocks.length),to=Math.floor(rnd()*k);
       if(to===bc[t]||fixedB[t]>=0)continue; // the hearing class stays class 1
       bc=Int32Array.from(bc);bc[t]=to;
+      if(blocks[t].some(i=>D.enemies[i].some(e=>D.locked[e]&&bc[blocks.findIndex(b=>b.includes(e))]===to)))continue; // would join a must-be-apart student
       let load=0;blocks.forEach((b,u)=>{if(bc[u]===to)load+=b.length;});
       if(load>D.cap[to])continue;
       const fc=forcedOf(bc);let need=0;for(let X=0;X<S;X++)need+=fc[to*S+X];
@@ -434,12 +459,12 @@ function originOff(students,classes,k){
   tot.forEach((t,o)=>{const lo=Math.floor(t/k),hi=Math.ceil(t/k);classes.forEach(c=>{const x=c.filter(i=>students[i].origin===o).length;off+=Math.max(0,x-hi,lo-x);});});
   return off;
 }
-function scoreSplit(students,assign,k,maxS,pct,minG){
+function scoreSplit(students,assign,k,maxS,pct,minG,apart){
   const e=evaluateSplit(students,assign,k);const n=students.length,capS=shareCap(n,k,pct),sm=Math.min(smallGroup(),capS);
   const tot=new Map();students.forEach(s=>tot.set(s.school,(tot.get(s.school)||0)+1));
   const exc=e.classes.reduce((t,c)=>{const m=new Map();c.forEach(i=>m.set(students[i].school,(m.get(students[i].school)||0)+1));
     let x=Math.max(0,[...m].filter(([X,v])=>v>(bigSchool(tot.get(X),minG)?0:sm)).length-maxS);
-    m.forEach((v,X)=>{if(v>capS)x+=v-capS;if(bigSchool(tot.get(X),minG)&&v<minG)x+=minG-v;});return t+x;},0)+originOff(students,e.classes,k);
+    m.forEach((v,X)=>{if(v>capS)x+=v-capS;if(bigSchool(tot.get(X),minG)&&v<minG)x+=minG-v;});return t+x;},0)+originOff(students,e.classes,k)+(apart||[]).filter(p=>assign[p.i]===assign[p.j]).length;
   // ranking: school limit, then students left without any choice, then first choices (the first-choice % is only a report threshold)
   const missing=students.filter((s,i)=>s.choices.some(c=>c>=0&&c<n)&&!e.per[i].some(Boolean)).length;
   return {score:-1e9*exc-1e6*missing+1e3*e.first,everyoneHasChoice:missing===0};

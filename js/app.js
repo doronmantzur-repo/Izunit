@@ -7,6 +7,7 @@ let data=null;      // {students:[...], source:'file'|'sample', name}
 let results=null;   // [{assign, stats}]
 let current=0;
 let required=[];    // personal constraints: [{i:student index, picks:[choice positions]}]
+let apart=[];       // personal constraints: pairs that must not share a class [{i,j}]
 
 // ---------- parsing ----------
 const norm=v=>String(v??'').replace(/[״"׳']/g,'').replace(/\s+/g,' ').trim();
@@ -119,9 +120,10 @@ function shareProblem(k,maxS,pct){
   if(p.code==='school')return `בבית הספר "${p.school}" יש ${p.count} תלמידות, אבל עם ${pct}% אפשר לשבץ ממנו לכל היותר ${p.max} בכל הכיתות יחד. הגדילו את האחוז או את מספר הכיתות.`;
   return `עם ${pct}% מבית ספר אחד, כל בית ספר צריך להתפזר על כמה כיתות, ונדרשים לפחות ${p.need} מקומות של בית ספר בכיתות, אבל יש רק ${p.have} (${readK()} כיתות × ${maxS} בתי ספר). הגדילו את האחוז, את מספר בתי הספר בכיתה או את מספר הכיתות.`;
 }
-function requiredProblem(list,k,maxS){
-  const p=planRequired(data.students,k,maxS,list,null,readShare(),readMinG());
+function requiredProblem(list,k,maxS,ap=apart){
+  const p=planRequired(data.students,k,maxS,list,null,readShare(),readMinG(),ap);
   if(p.ok)return '';
+  if(p.code==='apart')return `${fullName(p.i)} ו${fullName(p.j)} לא יכולות להיות בכיתות נפרדות: ${p.hearing?'שתיהן צריכות להיות בכיתת השמע, או קשורות אליה באילוץ אישי.':'אילוצים אישיים אחרים מחייבים שיהיו יחד.'}`;
   const names=p.block?p.block.map(fullName).join(', '):'';
   if(p.hearing){
     const hn=data.students.filter(s=>s.hearing).length,extra=p.block?p.block.length-hn:0,with_=extra>0?` (וגם ${extra} תלמידות שחייבות להיות איתן לפי אילוץ אישי)`:'';
@@ -139,7 +141,12 @@ function requiredProblem(list,k,maxS){
 }
 function reqMessage(t){const m=$('#reqMsg');m.textContent=t||'';m.hidden=!t;}
 function selectedStudent(){const i=reqIndex.get($('#reqStudent').value.trim());return i==null?-1:i;}
+function selectedOther(){const i=reqIndex.get($('#reqOther').value.trim());return i==null?-1:i;}
+const reqType=()=>$('#reqType').value;
 function renderReqPicks(){
+  const isApart=reqType()==='apart';
+  $('#reqPicks').hidden=isApart;$('#reqOtherWrap').hidden=!isApart;
+  if(isApart){updateReqAdd();return;}
   const i=selectedStudent(),box=$('#reqPickList');
   $('#reqPicks').disabled=i<0;
   if(i<0){box.innerHTML='<span class="req-hint" style="margin:0">בחרו תלמידה כדי לראות את הבחירות שלה</span>';$('#reqAdd').disabled=true;return;}
@@ -149,9 +156,13 @@ function renderReqPicks(){
     :`<label class="off"><input type="checkbox" disabled>בחירה ${t+1}: אין</label>`).join('');
   updateReqAdd();
 }
-function updateReqAdd(){$('#reqAdd').disabled=selectedStudent()<0||!document.querySelector('#reqPickList input:checked');}
+function updateReqAdd(){
+  const i=selectedStudent();
+  $('#reqAdd').disabled=reqType()==='apart'?(i<0||selectedOther()<0||selectedOther()===i):(i<0||!document.querySelector('#reqPickList input:checked'));
+}
 function renderReqList(){
-  $('#reqList').innerHTML=required.map((r,x)=>`<li><span><b>${esc(fullName(r.i))}</b> חייבת לקבל: ${r.picks.map(t=>`בחירה ${t+1} (${esc(fullName(data.students[r.i].choices[t]))})`).join(', ')}</span><button type="button" data-r="${x}">הסרה</button></li>`).join('');
+  $('#reqList').innerHTML=required.map((r,x)=>`<li><span><b>${esc(fullName(r.i))}</b> חייבת לקבל: ${r.picks.map(t=>`בחירה ${t+1} (${esc(fullName(data.students[r.i].choices[t]))})`).join(', ')}</span><button type="button" data-r="${x}">הסרה</button></li>`).join('')
+    +apart.map((p,x)=>`<li><span><b>${esc(fullName(p.i))}</b> ו<b>${esc(fullName(p.j))}</b> לא יהיו באותה כיתה</span><button type="button" data-a="${x}">הסרה</button></li>`).join('');
 }
 function requiredChanged(){
   renderReqList();
@@ -159,6 +170,14 @@ function requiredChanged(){
 }
 function addRequired(){
   const i=selectedStudent();if(i<0)return;
+  if(reqType()==='apart'){
+    const j=selectedOther();if(j<0||j===i)return;
+    const next=apart.filter(p=>!((p.i===i&&p.j===j)||(p.i===j&&p.j===i))).concat({i,j});
+    const problem=requiredProblem(required,readK(),readMaxS(),next);
+    reqMessage(problem);
+    if(problem)return;
+    apart=next;$('#reqStudent').value='';$('#reqOther').value='';renderReqPicks();requiredChanged();return;
+  }
   const picks=[...document.querySelectorAll('#reqPickList input:checked')].map(c=>+c.value);
   const next=required.filter(r=>r.i!==i).concat({i,picks});
   const problem=requiredProblem(next,readK(),readMaxS());
@@ -167,9 +186,9 @@ function addRequired(){
   required=next;$('#reqStudent').value='';renderReqPicks();requiredChanged();
 }
 function resetRequired(){
-  required=[];reqIndex=new Map(data.students.map((s,i)=>[studentLabel(i),i]));
+  required=[];apart=[];reqIndex=new Map(data.students.map((s,i)=>[studentLabel(i),i]));
   $('#reqStudents').innerHTML=data.students.map((s,i)=>`<option value="${esc(studentLabel(i))}"></option>`).join('');
-  $('#reqStudent').value='';reqMessage('');renderReqPicks();renderReqList();
+  $('#reqStudent').value='';$('#reqOther').value='';reqMessage('');renderReqPicks();renderReqList();
 }
 
 // ---------- run ----------
@@ -184,7 +203,7 @@ function run(){
   const share=readShare(),minG=readMinG();
   const problem=shareProblem(k,maxS,share)||requiredProblem(required,k,maxS);
   if(problem){note(problem,true);return;}
-  const req=required.map(r=>({i:r.i,picks:[...r.picks]}));
+  const req=required.map(r=>({i:r.i,picks:[...r.picks]})),ap=apart.map(p=>({i:p.i,j:p.j}));
   workers.forEach(w=>w.terminate());workers=[];
   const N=5, prog=new Array(N).fill(0), out=new Array(N);
   const bar=$('#prog'); bar.hidden=false; bar.firstElementChild.style.width='0%';
@@ -192,9 +211,9 @@ function run(){
   const plain=data.students.map(s=>({school:s.school,achieve:s.achieve,origin:s.origin,choices:s.choices,hearing:!!s.hearing}));
   // each option runs extra rounds while a student is left without any choice or the last round still found more first choices
   const src=ENGINE+`\nonmessage=e=>{const d=e.data;let best=null;
-    for(let r=0;r<d.maxRounds;r++){const res=solveSplit(d.students,{k:d.k,maxSchools:d.maxS,maxShare:d.share,minGroup:d.minG,schoolBalance:d.bal,required:d.req,seed:d.seed*101+r,
+    for(let r=0;r<d.maxRounds;r++){const res=solveSplit(d.students,{k:d.k,maxSchools:d.maxS,maxShare:d.share,minGroup:d.minG,schoolBalance:d.bal,required:d.req,apart:d.ap,seed:d.seed*101+r,
       onProgress:p=>postMessage({p:(r+p)/d.maxRounds})});
-      const sc=scoreSplit(d.students,res.assign,d.k,d.maxS,d.share,d.minG),better=!best||sc.score>best.score;
+      const sc=scoreSplit(d.students,res.assign,d.k,d.maxS,d.share,d.minG,d.ap),better=!best||sc.score>best.score;
       if(better)best={assign:res.assign,score:sc.score,full:sc.everyoneHasChoice};
       if(r+1>=d.minRounds&&best.full&&!better)break;}
     postMessage({done:true,assign:best.assign});};`;
@@ -206,14 +225,14 @@ function run(){
     w.onmessage=e=>{
       if(e.data.p!=null){prog[o]=e.data.p;bar.firstElementChild.style.width=(prog.reduce((a,b)=>a+b,0)/N*100)+'%';}
       if(e.data.done){out[o]=e.data.assign;prog[o]=1;w.terminate();done++;
-        if(done===N){finish(out,k,pct,maxS,req,share,minG);URL.revokeObjectURL(url);}}
+        if(done===N){finish(out,k,pct,maxS,req,share,minG,ap);URL.revokeObjectURL(url);}}
     };
     w.onerror=err=>{note('שגיאה בחישוב: '+err.message,true);$('#go').disabled=false;};
-    w.postMessage({students:plain,k,maxS,share,minG,bal,req,seed:seeds[o],minRounds:2,maxRounds:6});
+    w.postMessage({students:plain,k,maxS,share,minG,bal,req,ap,seed:seeds[o],minRounds:2,maxRounds:6});
   }
 }
-function finish(out,k,pct,maxS,req,share,minG){
-  results=out.map(a=>({assign:a,...analyze(a,k,pct,maxS,req,share,minG)}));
+function finish(out,k,pct,maxS,req,share,minG,ap){
+  results=out.map(a=>({assign:a,...analyze(a,k,pct,maxS,req,share,minG,ap)}));
   results.sort((x,y)=>y.score-x.score);
   results.forEach((r,i)=>r.label='אפשרות '+(i+1));
   current=0; $('#go').disabled=false; $('#prog').hidden=true;
@@ -223,10 +242,10 @@ function finish(out,k,pct,maxS,req,share,minG){
 }
 
 // ---------- analysis ----------
-function analyze(assign,k,pct,maxS,req,share,minG){
+function analyze(assign,k,pct,maxS,req,share,minG,ap){
   const st=data.students, n=st.length;
   const e=evaluateSplit(st,assign,k);
-  const sc=scoreSplit(st,assign,k,maxS,share,minG);
+  const sc=scoreSplit(st,assign,k,maxS,share,minG,ap);
   const classes=e.classes.map((idx,c)=>{
     const cnt=key=>{const m=new Map();idx.forEach(i=>{const v=st[i][key]||'ללא';m.set(v,(m.get(v)||0)+1);});return m;};
     return {c,idx,schools:cnt('school'),ach:cnt('achieve'),ori:cnt('origin')};});
@@ -247,9 +266,10 @@ function analyze(assign,k,pct,maxS,req,share,minG){
   const oriSpread=[...new Set(st.map(s=>s.origin).filter(Boolean))].map(o=>{const v=e.classes.map(c=>c.filter(i=>st[i].origin===o).length);return {o,min:Math.min(...v),max:Math.max(...v)};});
   const oOk=oriSpread.every(x=>x.max-x.min<=1), oDiff=oriSpread.length?Math.max(...oriSpread.map(x=>x.max-x.min)):0;
   const fOk=firstPct+1e-9>=pct, aOk=noneList.length===0, sOk=maxSch<=maxS;
-  const reqList=req.map(r=>({i:r.i,picks:r.picks,ok:r.picks.every(t=>e.per[r.i][t])})), rOk=reqList.every(r=>r.ok);
+  const reqList=req.map(r=>({i:r.i,picks:r.picks,ok:r.picks.every(t=>e.per[r.i][t])}));
+  const apartList=ap.map(p=>({i:p.i,j:p.j,ok:assign[p.i]!==assign[p.j]})), rOk=reqList.every(r=>r.ok)&&apartList.every(p=>p.ok);
   const hearing=st.map((s,i)=>i).filter(i=>st[i].hearing), hearOut=hearing.filter(i=>assign[i]!==0), hOk=hearOut.length===0;
-  return {per:e.per,classes,first:e.first,any:e.any,n,firstPct,anyPct,maxSch,noneList,fOk,aOk,sOk,reqList,hearing,hearOut,hOk,oriSpread,oOk,oDiff,minSeen,mOk,minG,allOk:fOk&&aOk&&sOk&&shOk&&rOk&&hOk&&oOk&&mOk,maxShare,shOk,share,capS,noChoice,score:sc.score,pct,maxS,k,topShare:classes.reduce((t,c)=>t+Math.max(...c.schools.values())/c.idx.length,0)/classes.length*100};
+  return {per:e.per,classes,first:e.first,any:e.any,n,firstPct,anyPct,maxSch,noneList,fOk,aOk,sOk,reqList,apartList,hearing,hearOut,hOk,oriSpread,oOk,oDiff,minSeen,mOk,minG,allOk:fOk&&aOk&&sOk&&shOk&&rOk&&hOk&&oOk&&mOk,maxShare,shOk,share,capS,noChoice,score:sc.score,pct,maxS,k,topShare:classes.reduce((t,c)=>t+Math.max(...c.schools.values())/c.idx.length,0)/classes.length*100};
 }
 
 // ---------- rendering ----------
@@ -317,7 +337,7 @@ function renderResults(){
     ${kpi('מקסימום מבי"ס אחד בכיתה',fmt(r.maxShare)+'%',`מותר עד ${r.share}% (${r.capS} תלמידות) · ממוצע ${fmt(r.topShare)}% · ${r.k} כיתות של ${Math.min(...r.classes.map(c=>c.idx.length))}–${Math.max(...r.classes.map(c=>c.idx.length))}`,r.shOk)}
   </div>`;
   if(r.hearing.length)html+=`<div class="panel"><b>כיתה 1 היא כיתת שמע</b> <span class="chip ${r.hOk?'ok':'no'}">${r.hOk?'✓ הושג':'✗ לא הושג'}</span><br>${r.hOk?`כל ${r.hearing.length} התלמידות עם בעיית שמע משובצות בכיתה 1.`:`${r.hearOut.length} מתוך ${r.hearing.length} תלמידות השמע לא בכיתה 1: ${r.hearOut.map(i=>esc(fullName(i))).join(', ')}`}</div>`;
-  if(r.reqList.length)html+=`<div class="panel"><b>אילוצים אישיים</b><ul class="req-result">${r.reqList.map(q=>`<li><span class="chip ${q.ok?'ok':'no'}">${q.ok?'✓ הושג':'✗ לא הושג'}</span><span>${esc(fullName(q.i))}: ${q.picks.map(t=>`בחירה ${t+1} (${esc(fullName(st[q.i].choices[t]))})`).join(', ')}</span></li>`).join('')}</ul></div>`;
+  if(r.reqList.length||r.apartList.length)html+=`<div class="panel"><b>אילוצים אישיים</b><ul class="req-result">${r.apartList.map(q=>`<li><span class="chip ${q.ok?'ok':'no'}">${q.ok?'✓ הושג':'✗ לא הושג'}</span><span>${esc(fullName(q.i))} ו${esc(fullName(q.j))} לא באותה כיתה${q.ok?` (כיתות ${r.assign[q.i]+1} ו-${r.assign[q.j]+1})`:''}</span></li>`).join('')}${r.reqList.map(q=>`<li><span class="chip ${q.ok?'ok':'no'}">${q.ok?'✓ הושג':'✗ לא הושג'}</span><span>${esc(fullName(q.i))}: ${q.picks.map(t=>`בחירה ${t+1} (${esc(fullName(st[q.i].choices[t]))})`).join(', ')}</span></li>`).join('')}</ul></div>`;
   if(r.noChoice.length)html+=`<div class="panel"><b>תלמידות שאין להן בחירות בקובץ</b> (לא נספרות ביעד של לפחות בחירה אחת): ${r.noChoice.map(i=>esc(`${st[i].id}. ${st[i].last} ${st[i].first} (${st[i].school})`)).join(' · ')}</div>`;
   if(r.noneList.length)html+=`<div class="panel"><b>תלמידות שלא קיבלו אף בחירה:</b> ${r.noneList.map(i=>esc(`${st[i].id}. ${st[i].last} ${st[i].first}`)).join(' · ')}</div>`;
   html+=`<div class="charts">${stackChart('הישגים לימודיים בכל כיתה',r.classes,'ach','ach')}${stackChart('בית ספר נוכחי בכל כיתה',r.classes,'schools','sch')}${stackChart('מוצא בכל כיתה',r.classes,'ori','ori')}</div>`;
@@ -367,9 +387,11 @@ $('#file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.
 drop.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)loadFile(f);});
 $('#go').addEventListener('click',run);
 $('#reqStudent').addEventListener('input',()=>{reqMessage('');renderReqPicks();});
+$('#reqOther').addEventListener('input',()=>{reqMessage('');updateReqAdd();});
+$('#reqType').addEventListener('change',()=>{reqMessage('');renderReqPicks();});
 $('#reqPickList').addEventListener('change',updateReqAdd);
 $('#reqAdd').addEventListener('click',addRequired);
-$('#reqList').addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b)return;required.splice(+b.dataset.r,1);reqMessage('');renderReqPicks();requiredChanged();});
+$('#reqList').addEventListener('click',e=>{const b=e.target.closest('[data-r],[data-a]');if(!b)return;if(b.dataset.a!=null)apart.splice(+b.dataset.a,1);else required.splice(+b.dataset.r,1);reqMessage('');renderReqPicks();requiredChanged();});
 
 // open in a working state with fictional sample data
 data=sampleData();

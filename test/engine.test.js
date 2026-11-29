@@ -93,4 +93,14 @@ check('35% with 4 schools per class passes for this data',checkShare(st,k,4,35).
   check('a school that cannot split into groups of 7..10 is rejected',checkShare(st,k,4,35,7).code==='min');
   check('minimum 5 with 35% and 4 schools passes for this data',checkShare(st,k,4,35,5).ok);}
 
+// must-not-share-a-class pairs: best friends, a hearing student, and a member of a personal-constraint block
+{const arr=st.map((x,i)=>({...x,origin:i%9===0?'א':'',hearing:[3,40].includes(i)}));
+  const ap=[{i:0,j:st[0].choices[0]},{i:20,j:st[20].choices[0]},{i:3,j:st[3].choices[0]},{i:60,j:61},{i:9,j:18}];
+  const res=solveSplit(arr,{k,maxSchools:4,maxShare:35,minGroup:5,seed:6,required:[{i:60,picks:[0,1]}],apart:ap});const e=evaluateSplit(arr,res.assign,k);
+  const together=ap.filter(p=>res.assign[p.i]===res.assign[p.j]).length,out=arr.filter((x,i)=>x.hearing&&res.assign[i]!==0).length;
+  const missed=[0,1].filter(t=>res.assign[arr[60].choices[t]]!==res.assign[60]).length;
+  check(`5 must-be-apart pairs with every other rule: ${together} together`,together===0&&out===0&&missed===0,`first ${(e.first/e.n*100).toFixed(1)}%  any ${(e.any/e.n*100).toFixed(1)}%`);
+  check('two hearing students cannot be kept apart',planRequired(arr,k,4,[],null,100,0,[{i:3,j:40}]).code==='apart');
+  check('a pair inside one personal-constraint block is rejected',planRequired(st,k,4,[{i:60,picks:[0]}],null,100,0,[{i:60,j:st[60].choices[0]}]).code==='apart');}
+
 process.exit(failed?1:0);

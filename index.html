@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@500;700;900&family=Assistant:wght@400;600;700&display=swap">
 <!-- bump ?v= on every release so browsers fetch the new files instead of a cached copy -->
-<link rel="stylesheet" href="css/styles.css?v=2026-11-29d">
+<link rel="stylesheet" href="css/styles.css?v=2026-11-29e">
 </head>
 <body>
 <div class="wrap">
@@ -35,10 +35,12 @@
     </div>
     <div class="req">
       <h2>אילוצים אישיים</h2>
-      <p class="req-hint">תלמידה שמוגדר לה אילוץ תשובץ תמיד עם הבחירות שסומנו, בכל 5 האפשרויות.</p>
+      <p class="req-hint">אפשר לקבוע שתלמידה תשובץ תמיד עם בחירות מסוימות שלה, או שתלמידה לא תהיה באותה כיתה עם תלמידה אחרת. האילוצים חלים על כל 5 האפשרויות.</p>
       <div class="req-form">
         <label class="f" for="reqStudent">תלמידה<input type="text" id="reqStudent" list="reqStudents" placeholder="הקלידו שם או מספר" autocomplete="off"></label>
         <datalist id="reqStudents"></datalist>
+        <label class="f" for="reqType">סוג אילוץ<select id="reqType"><option value="with">חייבת לקבל בחירות</option><option value="apart">אסור באותה כיתה עם</option></select></label>
+        <label class="f" for="reqOther" id="reqOtherWrap" hidden>תלמידה אחרת<input type="text" id="reqOther" list="reqStudents" placeholder="הקלידו שם או מספר" autocomplete="off"></label>
         <fieldset class="req-picks" id="reqPicks" disabled><legend>בחירות שחובה לקבל</legend><div id="reqPickList"></div></fieldset>
         <button id="reqAdd" type="button" disabled>הוספת אילוץ</button>
       </div>
@@ -52,7 +54,7 @@
   <section id="results"></section>
 </div>
 <script src="lib/xlsx.full.min.js"></script>
-<script src="js/engine.js?v=2026-11-29d"></script>
-<script src="js/app.js?v=2026-11-29d"></script>
+<script src="js/engine.js?v=2026-11-29e"></script>
+<script src="js/app.js?v=2026-11-29e"></script>
 </body>
 </html>
