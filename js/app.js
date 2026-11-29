@@ -164,12 +164,15 @@ function run(){
   workers.forEach(w=>w.terminate());workers=[];
   const N=5, prog=new Array(N).fill(0), out=new Array(N);
   const bar=$('#prog'); bar.hidden=false; bar.firstElementChild.style.width='0%';
-  $('#go').disabled=true; note('מחשב 5 אפשרויות חלוקה… זה לוקח בדרך כלל עד חצי דקה.');
+  $('#go').disabled=true; note('מחשב 5 אפשרויות חלוקה… כל אפשרות מריצה כמה סבבים כדי להגיע לכמה שיותר בחירות ראשונות, זה יכול לקחת עד דקה או שתיים.');
   const plain=data.students.map(s=>({school:s.school,achieve:s.achieve,origin:s.origin,choices:s.choices}));
+  // each option runs extra rounds while a student is left without any choice or the last round still found more first choices
   const src=ENGINE+`\nonmessage=e=>{const d=e.data;let best=null;
-    for(let r=0;r<d.restarts;r++){const res=solveSplit(d.students,{k:d.k,maxSchools:d.maxS,firstPct:d.pct,schoolBalance:d.bal,required:d.req,seed:d.seed*101+r,
-      onProgress:p=>postMessage({p:(r+p)/d.restarts})});
-      const sc=scoreSplit(d.students,res.assign,d.k,d.maxS,d.pct); if(!best||sc.score>best.score)best={assign:res.assign,score:sc.score};}
+    for(let r=0;r<d.maxRounds;r++){const res=solveSplit(d.students,{k:d.k,maxSchools:d.maxS,schoolBalance:d.bal,required:d.req,seed:d.seed*101+r,
+      onProgress:p=>postMessage({p:(r+p)/d.maxRounds})});
+      const sc=scoreSplit(d.students,res.assign,d.k,d.maxS),better=!best||sc.score>best.score;
+      if(better)best={assign:res.assign,score:sc.score,full:sc.everyoneHasChoice};
+      if(r+1>=d.minRounds&&best.full&&!better)break;}
     postMessage({done:true,assign:best.assign});};`;
   const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
   let done=0;
@@ -182,7 +185,7 @@ function run(){
         if(done===N){finish(out,k,pct,maxS,req);URL.revokeObjectURL(url);}}
     };
     w.onerror=err=>{note('שגיאה בחישוב: '+err.message,true);$('#go').disabled=false;};
-    w.postMessage({students:plain,k,maxS,pct,bal,req,seed:seeds[o],restarts:2});
+    w.postMessage({students:plain,k,maxS,bal,req,seed:seeds[o],minRounds:2,maxRounds:6});
   }
 }
 function finish(out,k,pct,maxS,req){
@@ -199,7 +202,7 @@ function finish(out,k,pct,maxS,req){
 function analyze(assign,k,pct,maxS,req){
   const st=data.students, n=st.length;
   const e=evaluateSplit(st,assign,k);
-  const sc=scoreSplit(st,assign,k,maxS,pct);
+  const sc=scoreSplit(st,assign,k,maxS);
   const classes=e.classes.map((idx,c)=>{
     const cnt=key=>{const m=new Map();idx.forEach(i=>{const v=st[i][key]||'ללא';m.set(v,(m.get(v)||0)+1);});return m;};
     return {c,idx,schools:cnt('school'),ach:cnt('achieve'),ori:cnt('origin')};});
@@ -267,7 +270,7 @@ function renderResults(){
   const r=results[current];
   html+=`<div class="opt" role="tabpanel">`;
   html+=`<div class="kpis">
-    ${kpi('קיבלו את הבחירה הראשונה',fmt(r.firstPct)+'%',`${r.first} מתוך ${r.n} · יעד ${r.pct}%`,r.fOk,{v:r.firstPct,t:r.pct})}
+    ${kpi('קיבלו את הבחירה הראשונה',fmt(r.firstPct)+'%',`${r.first} מתוך ${r.n} · סף נדרש ${r.pct}%`,r.fOk,{v:r.firstPct,t:r.pct})}
     ${kpi('קיבלו לפחות בחירה אחת',fmt(r.anyPct)+'%',(r.noneList.length?`${r.noneList.length} תלמידות בלי אף חברה`:`כל מי שבחרה קיבלה חברה`)+(r.noChoice.length?` · ${r.noChoice.length} בלי בחירות בקובץ`:''),r.aOk,{v:r.anyPct,t:100})}
     ${kpi('מקסימום בתי ספר בכיתה',r.maxSch,`מותר עד ${r.maxS}`,r.sOk)}
     ${kpi('הקבוצה הגדולה מבי"ס אחד',fmt(r.topShare)+'%',`ממוצע לכיתה · נמוך יותר = מאוזן יותר · ${r.k} כיתות של ${Math.min(...r.classes.map(c=>c.idx.length))}–${Math.max(...r.classes.map(c=>c.idx.length))}`,null)}

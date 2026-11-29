@@ -109,15 +109,16 @@ function placeByAmounts(D,amt,prevCls,rnd,pin){
   return cls;
 }
 
-// inner: SA over students with a fixed school pattern (hard), fixed class sizes (swaps only). Locked students (personal constraints) never move
-function inner(D,allowed,cls0,iters,rnd,firstTarget){
+// inner: SA over students with a fixed school pattern (hard), fixed class sizes (swaps only). Locked students (personal constraints) never move.
+// lex: never trade a first choice or a student's only friend for balance (used for the final balance polish)
+function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
   const {n,k,S,A,O,sch,ach,ori,ch,f1,hasAny,chosenBy,achShare,oriShare,locked}=D; const lo=Math.floor(n/k),hi=Math.ceil(n/k);
   const cls=Int32Array.from(cls0), size=new Int32Array(k);
   const achCnt=Array.from({length:k},()=>new Int32Array(A)),oriCnt=Array.from({length:k},()=>new Int32Array(O));
   const members=Array.from({length:k},()=>[]),pos=new Int32Array(n);
   for(let i=0;i<n;i++){const c=cls[i];size[c]++;achCnt[c][ach[i]]++;oriCnt[c][ori[i]]++;pos[i]=members[c].length;members[c].push(i);}
   // school balance inside each class: sum of squared school-group sizes (lower = more even groups)
-  const wS=D.wS||0, schCnt=Array.from({length:k},()=>new Int32Array(S)); let sq=0;
+  const wS=D.wS||0, wB=D.wB??1.5, schCnt=Array.from({length:k},()=>new Int32Array(S)); let sq=0;
   for(let i=0;i<n;i++)schCnt[cls[i]][sch[i]]++;
   for(let c=0;c<k;c++)for(let X=0;X<S;X++)sq+=schCnt[c][X]*schCnt[c][X];
   const stF=new Int8Array(n),stA=new Int8Array(n),stH=new Int8Array(n);
@@ -127,7 +128,7 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget){
   const balCls=c=>{let b=0;const z=size[c];for(let a=0;a<A;a++){const d=achCnt[c][a]-z*achShare[a];b+=d*d;}for(let o=0;o<O;o++){const d=oriCnt[c][o]-z*oriShare[o];b+=3*d*d;}return b;};
   const balArr=new Float64Array(k);let bal=0;for(let c=0;c<k;c++){balArr[c]=balCls(c);bal+=balArr[c];}
   let P=60;
-  const cost=()=>P*Math.max(0,firstTarget-first)+(400+2*P)*none-12*first-6*any-2*hits+1.5*bal+wS*sq;
+  const cost=()=>P*Math.max(0,firstTarget-first)+(400+2*P)*none-12*first-6*any-2*hits+wB*bal+wS*sq;
   const aff=[];
   function move(i,to){const from=cls[i];
     aff.length=0;aff.push(i);for(const j of chosenBy[i])aff.push(j);
@@ -139,12 +140,12 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget){
     balArr[from]=balCls(from);balArr[to]=balCls(to);bal+=balArr[from]+balArr[to];
     for(const j of aff){evalS(j);first+=stF[j];any+=stA[j];hits+=stH[j];if(hasAny[j]&&!stA[j])none++;}}
   let cur=cost(); const best={cls:Int32Array.from(cls),key:Infinity,soft:Infinity,first,none};
-  const track=()=>{const key=none*1000+Math.max(0,firstTarget-first);const s=-12*first-6*any-2*hits+1.5*bal+wS*sq;
+  const track=()=>{const key=none*(n+1)+Math.max(0,firstTarget-first);const s=-12*first-6*any-2*hits+wB*bal+wS*sq;
     if(key<best.key||(key===best.key&&s<best.soft)){best.key=key;best.soft=s;best.cls.set(cls);best.first=first;best.none=none;best.any=any;best.sq=sq;}};
   track();
   const T0=20,T1=0.2;
   for(let it=0;it<iters;it++){
-    const f=it/iters; if(it%1000===0){P=60+f*2500;cur=cost();}
+    const f=it/iters; if(it%1000===0){P=lex?1e5:60+f*2500;cur=cost();}
     const T=T0*Math.pow(T1/T0,f);
     let i=Math.floor(rnd()*n);
     if(none>0&&rnd()<0.25){for(let t=0;t<20;t++){const q=Math.floor(rnd()*n);if(hasAny[q]&&!stA[q]){i=q;break;}}}
@@ -161,11 +162,30 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget){
     move(i,b);move(j,a);const nc=cost();
     if(nc<=cur||rnd()<Math.exp((cur-nc)/T)){cur=nc;track();}else{move(j,b);move(i,a);}
   }
-  // restore best, then a deterministic repair pass for students with no choice (swaps and 3-cycles)
+  // restore best, then a repair pass for students with no choice (swaps, 3-cycles, longer chains)
   for(let i=0;i<n;i++)if(cls[i]!==best.cls[i])move(i,best.cls[i]);
-  const key=()=>none*100000+Math.max(0,firstTarget-first)*100-first*2-any;
+  const key=()=>none*1e7+Math.max(0,firstTarget-first)*100-first*2-any;
+  // v can leave its class without leaving a classmate who relies on v alone
+  const canLeave=v=>{for(const w of chosenBy[v])if(cls[w]===cls[v]&&stH[w]===1)return false;return true;};
+  // chain: i moves a->b, then one student per class moves on (each into a class where she has a friend) until someone fills the gap in a
+  function chainFix(i,b){
+    const a=cls[i],par=new Int32Array(k).fill(-2),mover=new Int32Array(k).fill(-1);par[b]=-1;
+    const q=[b];let found=false;
+    for(let h=0;h<q.length&&!found;h++){const x=q[h],mx=members[x],off=Math.floor(rnd()*mx.length);
+      for(let t=0;t<mx.length&&!found;t++){const v=mx[(t+off)%mx.length];
+        if(v===i||locked[v]||!canLeave(v))continue;
+        for(const j of ch[v]){const y=cls[j];
+          if(y===x||!allowed[y*S+sch[v]])continue;
+          if(y===a){par[a]=x;mover[a]=v;found=true;break;}
+          if(par[y]===-2){par[y]=x;mover[y]=v;q.push(y);}}}}
+    if(!found)return false;
+    const k0=key(),path=[];for(let y=a;y!==b;y=par[y])path.push([mover[y],y,par[y]]);
+    move(i,b);for(const [v,y] of path)move(v,y);
+    if(key()<k0)return true;
+    for(let t=path.length-1;t>=0;t--)move(path[t][0],path[t][2]);move(i,a);return false;
+  }
   let improved=true, rounds=0;
-  while(improved&&none>0&&rounds<6){improved=false;rounds++;
+  while(improved&&none>0&&rounds<10){improved=false;rounds++;
     const unhappy=[];for(let i=0;i<n;i++)if(hasAny[i]&&!stA[i])unhappy.push(i);
     for(const i of unhappy){ if(stA[i]||locked[i])continue; const a=cls[i],X=sch[i]; let done=false;
       const targets=[...new Set(ch[i].map(j=>cls[j]))].filter(b=>b!==a&&allowed[b*S+X]);
@@ -180,6 +200,9 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget){
             for(const l of members[c].slice()){ if(locked[l]||!allowed[a*S+sch[l]])continue;
               move(i,b);move(j,c);move(l,a); if(key()<k0){done=true;improved=true;break;}
               move(l,c);move(j,b);move(i,a);}}}
+        for(let t=0;t<4&&!done;t++)if(chainFix(i,b)){done=true;improved=true;}
+        // or bring one of i's friends over to her class
+        for(const j of ch[i]){if(done)break;if(cls[j]!==b||locked[j]||!allowed[a*S+sch[j]])continue;for(let t=0;t<2&&!done;t++)if(chainFix(j,a)){done=true;improved=true;}}
       }
     }
   }
@@ -189,8 +212,11 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget){
 
 function solveSplit(students,opts){
   const k=opts.k,maxS=opts.maxSchools,rnd=mulberry32(opts.seed||1);
-  const D=prepare(students,k); D.wS=opts.schoolBalance||0; const {n,S,total,sch,ch}=D;
-  const firstTarget=Math.min(Math.ceil(n*opts.firstPct/100),Array.from(D.f1).filter(x=>x>=0).length);
+  // search for first choices with balance only as a light tie-break; balance is polished at the end without losing first choices
+  const D=prepare(students,k); D.wS=0; D.wB=0.15; const {n,S,total,sch,ch}=D;
+  // priorities: personal constraints and school limit (hard), everyone gets a choice, then as many first choices as possible.
+  // the user's first-choice % is only a pass/fail threshold for the report, so the search always aims at every valid first choice
+  const firstTarget=Array.from(D.f1).filter(x=>x>=0).length;
   const budget=opts.budget||1.0; // scales work
   // personal constraints: each block is pinned to one class; the outer search may relocate it
   const plan=planRequired(students,k,maxS,opts.required,rnd);
@@ -232,15 +258,29 @@ function solveSplit(students,opts){
   let cls=placeByAmounts(D,amt,null,rnd,pinOf(curBC));
   const innerIters=Math.round(60000*budget);
   let curRes=inner(D,allowed,cls,innerIters*2,rnd,firstTarget);
-  const val=r=>r.none*1000+Math.max(0,firstTarget-r.first)*10-r.first-0.5*r.any+D.wS*r.sq/12;
+  const val=r=>r.none*1e5+(firstTarget-r.first)*100-0.5*r.any+D.wS*r.sq/12;
   let curVal=val(curRes), best={allowed:Uint8Array.from(allowed),res:curRes,val:curVal};
+  // students who chose someone but have no chosen friend in their class
+  const unhappyOf=c=>{const u=[];for(let i=0;i<n;i++)if(D.hasAny[i]&&!ch[i].some(j=>c[j]===c[i]))u.push(i);return u;};
+  // replace (or add) school Y in class c, keeping pinned schools
+  const openSchool=(al,c,Y,fc)=>{if(al[c*S+Y])return;let cnt=0;const spare=[];
+    for(let X=0;X<S;X++)if(al[c*S+X]){cnt++;if(!fc[c*S+X])spare.push(X);}
+    if(cnt>=effMax){if(!spare.length)return;al[c*S+spare[Math.floor(rnd()*spare.length)]]=0;}
+    al[c*S+Y]=1;};
   const outer=Math.round(45*budget);
-  for(let o=0;o<outer;o++){
-    if(opts.onProgress)opts.onProgress(0.85*o/outer);
+  // extra rounds while someone is still left without a chosen friend
+  for(let o=0;o<outer*3;o++){
+    if(o>=outer&&best.res.none===0)break;
+    if(opts.onProgress)opts.onProgress(0.85*Math.min(1,o/outer));
     // mutate: in a class, replace one school with another
     const al=Uint8Array.from(allowed);
     let bc=curBC,prev=curRes.cls;
-    if(blocks.length&&rnd()<0.25){ // relocate a pinned block to another class, making room for its schools
+    if(curRes.none>0&&rnd()<0.5){ // targeted: bring a student without a friend together with one of her choices
+      const un=unhappyOf(curRes.cls),u=un[Math.floor(rnd()*un.length)],j=ch[u][Math.floor(rnd()*ch[u].length)];
+      const cu=curRes.cls[u],cj=curRes.cls[j],fc=forcedOf(bc);prev=Int32Array.from(prev);
+      if(D.locked[u]||(!D.locked[j]&&rnd()<0.5)){openSchool(al,cu,sch[j],fc);if(!D.locked[j])prev[j]=cu;}
+      else{openSchool(al,cj,sch[u],fc);prev[u]=cj;}
+    } else if(blocks.length&&rnd()<0.25){ // relocate a pinned block to another class, making room for its schools
       const t=Math.floor(rnd()*blocks.length),to=Math.floor(rnd()*k);
       if(to===bc[t])continue;
       bc=Int32Array.from(bc);bc[t]=to;
@@ -275,14 +315,16 @@ function solveSplit(students,opts){
     const am=flowAmounts(D,al,pin); if(!am)continue;
     const cl=placeByAmounts(D,am,prev,rnd,pin);
     const r=inner(D,al,cl,innerIters,rnd,firstTarget); const v=val(r);
-    if(v<=curVal||rnd()<Math.exp((curVal-v)/(8*(1-o/outer)+0.5))){allowed=al;curBC=bc;curRes=r;curVal=v;
+    if(v<=curVal||rnd()<Math.exp((curVal-v)/(8*Math.max(0,1-o/outer)+0.5))){allowed=al;curBC=bc;curRes=r;curVal=v;
       if(v<best.val)best={allowed:Uint8Array.from(al),res:r,val:v};}
   }
-  // final polish on the best pattern
-  const fin=inner(D,best.allowed,best.res.cls,Math.round(600000*budget),rnd,firstTarget);
-  if(opts.onProgress)opts.onProgress(1);
+  // final polish on the best pattern, then balance (schools, achievement, origin) without giving up first choices
+  const fin=inner(D,best.allowed,best.res.cls,Math.round(300000*budget),rnd,firstTarget);
   const pick=val(fin)<=best.val?fin:best.res;
-  return {assign:Array.from(pick.cls)};
+  D.wS=opts.schoolBalance||0; D.wB=1.5;
+  const bal=inner(D,best.allowed,pick.cls,Math.round(300000*budget),rnd,firstTarget,true);
+  if(opts.onProgress)opts.onProgress(1);
+  return {assign:Array.from(bal.cls)};
 }
 
 function evaluateSplit(students,assign,k){
@@ -291,10 +333,11 @@ function evaluateSplit(students,assign,k){
   const classes=Array.from({length:k},()=>[]);assign.forEach((c,i)=>classes[c].push(i));
   return {first,any,n,per,classes};
 }
-function scoreSplit(students,assign,k,maxS,pct){
+function scoreSplit(students,assign,k,maxS){
   const e=evaluateSplit(students,assign,k);const n=students.length;
   const exc=e.classes.reduce((t,c)=>t+Math.max(0,new Set(c.map(i=>students[i].school)).size-maxS),0);
-  const need=Math.ceil(n*pct/100);
-  return {score:-1e6*exc-1e4*(n-e.any)-1e3*Math.max(0,need-e.first)+10*e.first+5*e.any};
+  // ranking: school limit, then students left without any choice, then first choices (the first-choice % is only a report threshold)
+  const missing=students.filter((s,i)=>s.choices.some(c=>c>=0&&c<n)&&!e.per[i].some(Boolean)).length;
+  return {score:-1e9*exc-1e6*missing+1e3*e.first,everyoneHasChoice:missing===0};
 }
 if(typeof module!=='undefined')module.exports={solveSplit,evaluateSplit,scoreSplit,planRequired};

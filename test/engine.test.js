@@ -10,7 +10,7 @@ let failed=0;
 const check=(name,ok,detail)=>{console.log(`${ok?'ok  ':'FAIL'} ${name}${detail?'  ('+detail+')':''}`);if(!ok)failed++;};
 const k=7;
 function solve(required,seedNo){
-  const res=solveSplit(st,{k,maxSchools:4,firstPct:70,seed:seedNo,required});const e=evaluateSplit(st,res.assign,k);
+  const res=solveSplit(st,{k,maxSchools:4,seed:seedNo,required});const e=evaluateSplit(st,res.assign,k);
   const maxSch=Math.max(...e.classes.map(c=>new Set(c.map(i=>st[i].school)).size));
   const sizes=e.classes.map(c=>c.length);
   const missed=(required||[]).reduce((t,q)=>t+q.picks.filter(p=>res.assign[st[q.i].choices[p]]!==res.assign[q.i]).length,0);
