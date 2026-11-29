@@ -1,7 +1,7 @@
 (function(){
 const $=s=>document.querySelector(s);
 // engine functions come from js/engine.js; the worker is built from their source so it also runs from file://
-const ENGINE=[mulberry32,prepare,smallGroup,shareCap,checkShare,requiredBlocks,packBlocks,planRequired,flowAmounts,placeByAmounts,inner,solveSplit,evaluateSplit,scoreSplit].map(f=>f.toString()).join('\n');
+const ENGINE=[originOff,mulberry32,prepare,smallGroup,shareCap,checkShare,requiredBlocks,packBlocks,planRequired,flowAmounts,placeByAmounts,inner,solveSplit,evaluateSplit,scoreSplit].map(f=>f.toString()).join('\n');
 
 let data=null;      // {students:[...], source:'file'|'sample', name}
 let results=null;   // [{assign, stats}]
@@ -125,11 +125,13 @@ function requiredProblem(list,k,maxS){
     const hn=data.students.filter(s=>s.hearing).length,extra=p.block?p.block.length-hn:0,with_=extra>0?` (וגם ${extra} תלמידות שחייבות להיות איתן לפי אילוץ אישי)`:'';
     if(p.code==='size')return `${hn} תלמידות עם בעיית שמע צריכות להיות בכיתה 1${with_}, אבל בכיתה יש מקום ל-${p.cap} בלבד.`;
     if(p.code==='schools')return `תלמידות השמע${with_} מגיעות מ-${p.schools} בתי ספר שנספרים בכיתה 1, והמקסימום הוא ${maxS}.`;
+    if(p.code==='origin')return `${p.count} תלמידות ממוצא ${p.origin} צריכות להיות בכיתת השמע${with_}, אבל כדי שהמוצא יתחלק באופן אחיד מותרות עד ${p.max} בכל כיתה.`;
     if(p.code==='share')return `${p.count} תלמידות שצריכות להיות בכיתת השמע${with_} הן מאותו בית ספר, אבל מותרות עד ${p.capS} מבית ספר אחד בכיתה.`;
     return 'אי אפשר לשבץ את תלמידות השמע בכיתה 1 יחד עם כל האילוצים האישיים.';
   }
   if(p.code==='size')return `${p.block.length} תלמידות חייבות להיות יחד (${names}), אבל בכיתה יש מקום ל-${p.cap} בלבד.`;
   if(p.code==='schools')return `התלמידות שחייבות להיות יחד (${names}) מגיעות מ-${p.schools} בתי ספר, והמקסימום בכיתה הוא ${maxS}.`;
+  if(p.code==='origin')return `${p.count} תלמידות ממוצא ${p.origin} חייבות להיות יחד (${names}), אבל כדי שהמוצא יתחלק באופן אחיד מותרות עד ${p.max} בכל כיתה.`;
   if(p.code==='share')return `${p.count} תלמידות מאותו בית ספר חייבות להיות יחד (${names}), אבל מותרות עד ${p.capS} מבית ספר אחד בכיתה.`;
   return 'אי אפשר לשבץ את כל האילוצים האישיים יחד עם מספר הכיתות ומגבלת בתי הספר שנבחרו.';
 }
@@ -235,10 +237,13 @@ function analyze(assign,k,pct,maxS,req,share){
   const noneList=st.map((s,i)=>i).filter(i=>!e.per[i].some(Boolean)&&!noChoice.includes(i));
   const capS=shareCap(n,k,share), topCnt=c=>Math.max(...c.schools.values());
   const maxShare=Math.max(...classes.map(c=>topCnt(c)/c.idx.length*100)), shOk=classes.every(c=>topCnt(c)<=capS);
+  // origin spread: for every named origin, class counts may differ by at most one student
+  const oriSpread=[...new Set(st.map(s=>s.origin).filter(Boolean))].map(o=>{const v=e.classes.map(c=>c.filter(i=>st[i].origin===o).length);return {o,min:Math.min(...v),max:Math.max(...v)};});
+  const oOk=oriSpread.every(x=>x.max-x.min<=1), oDiff=oriSpread.length?Math.max(...oriSpread.map(x=>x.max-x.min)):0;
   const fOk=firstPct+1e-9>=pct, aOk=noneList.length===0, sOk=maxSch<=maxS;
   const reqList=req.map(r=>({i:r.i,picks:r.picks,ok:r.picks.every(t=>e.per[r.i][t])})), rOk=reqList.every(r=>r.ok);
   const hearing=st.map((s,i)=>i).filter(i=>st[i].hearing), hearOut=hearing.filter(i=>assign[i]!==0), hOk=hearOut.length===0;
-  return {per:e.per,classes,first:e.first,any:e.any,n,firstPct,anyPct,maxSch,noneList,fOk,aOk,sOk,reqList,hearing,hearOut,hOk,allOk:fOk&&aOk&&sOk&&shOk&&rOk&&hOk,maxShare,shOk,share,capS,noChoice,score:sc.score,pct,maxS,k,topShare:classes.reduce((t,c)=>t+Math.max(...c.schools.values())/c.idx.length,0)/classes.length*100};
+  return {per:e.per,classes,first:e.first,any:e.any,n,firstPct,anyPct,maxSch,noneList,fOk,aOk,sOk,reqList,hearing,hearOut,hOk,oriSpread,oOk,oDiff,allOk:fOk&&aOk&&sOk&&shOk&&rOk&&hOk&&oOk,maxShare,shOk,share,capS,noChoice,score:sc.score,pct,maxS,k,topShare:classes.reduce((t,c)=>t+Math.max(...c.schools.values())/c.idx.length,0)/classes.length*100};
 }
 
 // ---------- rendering ----------
@@ -290,9 +295,9 @@ function renderResults(){
     root.innerHTML=data?`<div class="empty">${data.source==='sample'?'<span class="sample-tag">נתוני דוגמה</span><br>':''}הקובץ מוכן. בחרו מספר כיתות ולחצו "צור 5 אפשרויות".</div>`:'';
     return;}
   const st=data.students;
-  let html=`<div class="panel compare"><h2>השוואת האפשרויות ${data.source==='sample'?'<span class="sample-tag">נתוני דוגמה</span>':''}</h2><table><thead><tr><th>אפשרות</th><th>בחירה ראשונה</th><th>לפחות בחירה אחת</th><th>מקס' בתי ספר בכיתה</th><th>מקס' מבי"ס אחד בכיתה</th><th>גודל כיתות</th><th>עומדת בכל האילוצים</th></tr></thead><tbody>`;
+  let html=`<div class="panel compare"><h2>השוואת האפשרויות ${data.source==='sample'?'<span class="sample-tag">נתוני דוגמה</span>':''}</h2><table><thead><tr><th>אפשרות</th><th>בחירה ראשונה</th><th>לפחות בחירה אחת</th><th>מקס' בתי ספר בכיתה</th><th>מקס' מבי"ס אחד בכיתה</th><th>פיזור מוצא</th><th>גודל כיתות</th><th>עומדת בכל האילוצים</th></tr></thead><tbody>`;
   results.forEach((r,i)=>{const sizes=r.classes.map(c=>c.idx.length);
-    html+=`<tr data-i="${i}" class="${i===current?'sel':''}"><td><b>${r.label}</b></td><td>${fmt(r.firstPct)}%</td><td>${fmt(r.anyPct)}%</td><td>${r.maxSch}</td><td>${fmt(r.maxShare)}%</td><td>${Math.min(...sizes)}–${Math.max(...sizes)}</td><td><span class="chip ${r.allOk?'ok':'no'}">${r.allOk?'✓ כן':'✗ לא'}</span></td></tr>`;});
+    html+=`<tr data-i="${i}" class="${i===current?'sel':''}"><td><b>${r.label}</b></td><td>${fmt(r.firstPct)}%</td><td>${fmt(r.anyPct)}%</td><td>${r.maxSch}</td><td>${fmt(r.maxShare)}%</td><td>${r.oriSpread.length?`הפרש ${r.oDiff}`:'—'}</td><td>${Math.min(...sizes)}–${Math.max(...sizes)}</td><td><span class="chip ${r.allOk?'ok':'no'}">${r.allOk?'✓ כן':'✗ לא'}</span></td></tr>`;});
   html+='</tbody></table></div>';
   html+='<div class="tabs" role="tablist">'+results.map((r,i)=>`<button class="tab" role="tab" aria-selected="${i===current}" data-i="${i}">${r.label}<span class="dot" style="background:${r.allOk?'var(--good)':'var(--bad)'}"></span></button>`).join('')+'</div>';
   const r=results[current];
@@ -301,6 +306,7 @@ function renderResults(){
     ${kpi('קיבלו את הבחירה הראשונה',fmt(r.firstPct)+'%',`${r.first} מתוך ${r.n} · סף נדרש ${r.pct}%`,r.fOk,{v:r.firstPct,t:r.pct})}
     ${kpi('קיבלו לפחות בחירה אחת',fmt(r.anyPct)+'%',(r.noneList.length?`${r.noneList.length} תלמידות בלי אף חברה`:`כל מי שבחרה קיבלה חברה`)+(r.noChoice.length?` · ${r.noChoice.length} בלי בחירות בקובץ`:''),r.aOk,{v:r.anyPct,t:100})}
     ${kpi('מקסימום בתי ספר בכיתה',r.maxSch,`מותר עד ${r.maxS} · בית ספר עם 1–2 תלמידות בכיתה לא נספר`,r.sOk)}
+    ${r.oriSpread.length?kpi('פיזור מוצא בין הכיתות',`הפרש ${r.oDiff}`,`מותר הפרש של תלמידה אחת · ${r.oriSpread.map(x=>`${esc(x.o)}: ${x.min===x.max?x.min:`${x.min}–${x.max}`} בכל כיתה`).join(' · ')}`,r.oOk):''}
     ${kpi('מקסימום מבי"ס אחד בכיתה',fmt(r.maxShare)+'%',`מותר עד ${r.share}% (${r.capS} תלמידות) · ממוצע ${fmt(r.topShare)}% · ${r.k} כיתות של ${Math.min(...r.classes.map(c=>c.idx.length))}–${Math.max(...r.classes.map(c=>c.idx.length))}`,r.shOk)}
   </div>`;
   if(r.hearing.length)html+=`<div class="panel"><b>כיתה 1 היא כיתת שמע</b> <span class="chip ${r.hOk?'ok':'no'}">${r.hOk?'✓ הושג':'✗ לא הושג'}</span><br>${r.hOk?`כל ${r.hearing.length} התלמידות עם בעיית שמע משובצות בכיתה 1.`:`${r.hearOut.length} מתוך ${r.hearing.length} תלמידות השמע לא בכיתה 1: ${r.hearOut.map(i=>esc(fullName(i))).join(', ')}`}</div>`;

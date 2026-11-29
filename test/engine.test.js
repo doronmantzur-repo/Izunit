@@ -68,4 +68,15 @@ check('35% with 4 schools per class passes for this data',checkShare(st,k,4,35).
   const one=st.map((s,i)=>({...s,hearing:i===7}));const r1=solveSplit(one,{k,maxSchools:4,seed:3});
   check('a single hearing student is placed in class 1',r1.assign[7]===0);}
 
+// origin spread: every class within one student of the others for each named origin, together with the other hard rules
+{const spread=(arr,assign)=>{const os=[...new Set(arr.map(x=>x.origin).filter(Boolean))];return Math.max(0,...os.map(o=>{const v=Array.from({length:k},(_,c)=>arr.filter((x,i)=>assign[i]===c&&x.origin===o).length);return Math.max(...v)-Math.min(...v);}));};
+  const two=st.map((s,i)=>({...s,origin:i%9===0?'א':i%13===0?'ב':''}));
+  const hear=[3,40,75,110,150];const sh=two.map((s,i)=>({...s,hearing:hear.includes(i)}));
+  for(const [label,arr,opts] of [['base data',st,{}],['two origins + hearing class + 35% + personal constraint',sh,{maxShare:35,required:[{i:60,picks:[0,1]}]}]]){
+    const res=solveSplit(arr,{k,maxSchools:4,seed:4,...opts});const e=evaluateSplit(arr,res.assign,k);const d=spread(arr,res.assign);
+    const out=arr.filter((x,i)=>x.hearing&&res.assign[i]!==0).length;
+    check(`origin spread, ${label}: difference ${d} <= 1, hearing in class 1`,d<=1&&out===0&&Math.max(...e.classes.map(counted))<=4,`first ${(e.first/e.n*100).toFixed(1)}%  any ${(e.any/e.n*100).toFixed(1)}%`);}
+  const blockO=st.map((s,i)=>({...s,origin:[0,1,2,3,4].includes(i)?'ג':''}));
+  check('a hearing group with more of one origin than a class may hold is rejected',planRequired(blockO.map((s,i)=>({...s,hearing:i<3})),k,4,[],null,100).code==='origin');}
+
 process.exit(failed?1:0);
