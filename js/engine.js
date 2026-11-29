@@ -26,8 +26,10 @@ function requiredBlocks(students,required){
   const n=students.length,p=Array.from({length:n},(_,i)=>i);
   const find=x=>{while(p[x]!==x){p[x]=p[p[x]];x=p[x];}return x;};
   (required||[]).forEach(r=>r.picks.forEach(t=>{const j=students[r.i].choices[t];if(j>=0&&j<n&&j!==r.i)p[find(r.i)]=find(j);}));
+  // all students with a hearing difficulty share the hearing class, so they form one block (even a single student)
+  let h0=-1;for(let i=0;i<n;i++)if(students[i].hearing){if(h0<0)h0=i;else p[find(i)]=find(h0);}
   const g=new Map();for(let i=0;i<n;i++){const r=find(i);if(!g.has(r))g.set(r,[]);g.get(r).push(i);}
-  return [...g.values()].filter(b=>b.length>1);
+  return [...g.values()].filter(b=>b.length>1||students[b[0]].hearing);
 }
 
 // a school with at most this many students in a class does not count toward the schools-per-class limit
@@ -51,22 +53,22 @@ function checkShare(students,k,maxS,pct){
 }
 
 // assign blocks to classes within class capacity, the school limit and the per-school cap (backtracking). returns class per block or null
-function packBlocks(students,blocks,cap,maxS,rnd,capS){
+function packBlocks(students,blocks,cap,maxS,rnd,capS,fixed){
   const k=cap.length,m=blocks.length,out=new Int32Array(m).fill(-1),load=new Int32Array(k),sm=Math.min(smallGroup(),capS);
   const inCls=Array.from({length:k},()=>new Map());
-  const order=[...Array(m).keys()].sort((a,b)=>blocks[b].length-blocks[a].length);
+  const order=[...Array(m).keys()].sort((a,b)=>(fixed[b]>=0)-(fixed[a]>=0)||blocks[b].length-blocks[a].length);
   let nodes=0;
   const go=t=>{
     if(t===m)return true; if(++nodes>200000)return false;
     const b=blocks[order[t]],per=new Map();b.forEach(i=>per.set(students[i].school,(per.get(students[i].school)||0)+1));const schools=[...per.keys()];
-    const cs=[...Array(k).keys()];
-    if(rnd)for(let i=k-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[cs[i],cs[j]]=[cs[j],cs[i]];}
+    const cs=fixed[order[t]]>=0?[fixed[order[t]]]:[...Array(k).keys()];
+    if(rnd&&cs.length>1)for(let i=k-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[cs[i],cs[j]]=[cs[j],cs[i]];}
     const added=c=>schools.filter(X=>!inCls[c].has(X)).length;
     cs.sort((x,y)=>added(x)-added(y)||load[x]-load[y]);
     const emptyTried=new Set();
     for(const c of cs){
       if(load[c]+b.length>cap[c])continue;
-      if(load[c]===0){if(emptyTried.has(cap[c]))continue;emptyTried.add(cap[c]);}
+      if(load[c]===0&&fixed[order[t]]<0){if(emptyTried.has(cap[c]))continue;emptyTried.add(cap[c]);}
       let full=0;inCls[c].forEach((v,X)=>{if(v+(per.get(X)||0)>sm)full++;});schools.forEach(X=>{if(!inCls[c].has(X)&&per.get(X)>sm)full++;});
       if(full>maxS)continue;
       if(schools.some(X=>(inCls[c].get(X)||0)+per.get(X)>capS))continue;
@@ -78,22 +80,25 @@ function packBlocks(students,blocks,cap,maxS,rnd,capS){
   return go(0)?out:null;
 }
 
-// check the personal constraints can be met. {ok:true,blocks,blockCls} or {ok:false,code:'size'|'schools'|'share'|'pack',...}
+// check the personal constraints and the hearing class can be met. {ok:true,blocks,blockCls,fixed} or {ok:false,code:'size'|'schools'|'share'|'pack',hearing,...}
+// the block holding the students with a hearing difficulty is fixed to class 1 (index 0), the hearing class
 function planRequired(students,k,maxS,required,rnd,pct){
   const n=students.length,lo=Math.floor(n/k),extra=n-lo*k;
   const cap=Array.from({length:k},(_,c)=>lo+(c<extra?1:0));
   const blocks=requiredBlocks(students,required),capS=shareCap(n,k,pct);
-  for(const block of blocks){
-    if(block.length>cap[0])return {ok:false,code:'size',block,cap:cap[0]};
+  const fixed=blocks.map(b=>b.some(i=>students[i].hearing)?0:-1);
+  for(const [x,block] of blocks.entries()){
+    const hearing=fixed[x]>=0;
+    if(block.length>cap[0])return {ok:false,code:'size',block,cap:cap[0],hearing};
     const per=new Map();block.forEach(i=>per.set(students[i].school,(per.get(students[i].school)||0)+1));
     const schools=[...per.values()].filter(v=>v>Math.min(smallGroup(),capS)).length;
-    if(schools>maxS)return {ok:false,code:'schools',block,schools};
+    if(schools>maxS)return {ok:false,code:'schools',block,schools,hearing};
     const most=Math.max(...per.values());
-    if(most>capS)return {ok:false,code:'share',block,count:most,capS};
+    if(most>capS)return {ok:false,code:'share',block,count:most,capS,hearing};
   }
   // the deterministic pass is the one the UI validates with, so a valid plan is never lost to random order
-  const blockCls=(rnd&&packBlocks(students,blocks,cap,maxS,rnd,capS))||packBlocks(students,blocks,cap,maxS,null,capS);
-  return blockCls?{ok:true,blocks,blockCls}:{ok:false,code:'pack'};
+  const blockCls=(rnd&&packBlocks(students,blocks,cap,maxS,rnd,capS,fixed))||packBlocks(students,blocks,cap,maxS,null,capS,fixed);
+  return blockCls?{ok:true,blocks,blockCls,fixed}:{ok:false,code:'pack',hearing:fixed.some(f=>f>=0)};
 }
 
 // max-flow: schools -> allowed classes -> class capacity, for the students not pinned to a class. returns amounts[X][c] or null
@@ -255,7 +260,7 @@ function solveSplit(students,opts){
   D.capS=share.capS; D.small=Math.min(smallGroup(),D.capS);
   const plan=planRequired(students,k,maxS,opts.required,rnd,opts.maxShare);
   if(!plan.ok)throw new Error('personal constraints cannot be met: '+plan.code);
-  const blocks=plan.blocks; let curBC=plan.blockCls;
+  const blocks=plan.blocks,fixedB=plan.fixed; let curBC=plan.blockCls;
   D.locked=new Uint8Array(n);blocks.forEach(b=>b.forEach(i=>{D.locked[i]=1;}));
   const pinOf=bc=>{const p=new Int32Array(n).fill(-1);blocks.forEach((b,t)=>b.forEach(i=>{p[i]=bc[t];}));return p;};
   // a pinned block makes its school count in a class only when it brings more than a small group
@@ -322,7 +327,7 @@ function solveSplit(students,opts){
       else{openSchool(al,cj,sch[u],fc);prev[u]=cj;}
     } else if(blocks.length&&rnd()<0.25){ // relocate a pinned block to another class, making room for its schools
       const t=Math.floor(rnd()*blocks.length),to=Math.floor(rnd()*k);
-      if(to===bc[t])continue;
+      if(to===bc[t]||fixedB[t]>=0)continue; // the hearing class stays class 1
       bc=Int32Array.from(bc);bc[t]=to;
       let load=0;blocks.forEach((b,u)=>{if(bc[u]===to)load+=b.length;});
       if(load>D.cap[to])continue;

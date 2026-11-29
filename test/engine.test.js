@@ -56,4 +56,16 @@ check('40% with 2 schools per class has too few school places',checkShare(st,k,2
 check('a school bigger than the cap allows in all classes is rejected',checkShare(st,2,99,20).code==='school');
 check('35% with 4 schools per class passes for this data',checkShare(st,k,4,35).ok);
 
+// hearing class: students marked with a hearing difficulty always land in class 1 (index 0)
+{const hear=[3,40,75,110,150,170,190,205,212];const sh=st.map((s,i)=>({...s,hearing:hear.includes(i)}));
+  for(const [label,req] of [['alone',undefined],['with a personal constraint on one of them',[{i:40,picks:[0,1]}]]]){
+    const res=solveSplit(sh,{k,maxSchools:4,maxShare:35,seed:2,required:req});const e=evaluateSplit(sh,res.assign,k);
+    const out=hear.filter(i=>res.assign[i]!==0).length,missed=(req||[]).reduce((t,q)=>t+q.picks.filter(p=>res.assign[sh[q.i].choices[p]]!==res.assign[q.i]).length,0);
+    const top=Math.max(...e.classes.map(c=>{const m=new Map();c.forEach(i=>m.set(sh[i].school,(m.get(sh[i].school)||0)+1));return Math.max(...m.values());}));
+    check(`hearing class ${label}: all ${hear.length} in class 1, caps hold`,out===0&&missed===0&&top<=shareCap(sh.length,k,35)&&Math.max(...e.classes.map(counted))<=4,`first ${(e.first/e.n*100).toFixed(1)}%  any ${(e.any/e.n*100).toFixed(1)}%`);}
+  const many=st.map((s,i)=>({...s,hearing:i<40}));const p=planRequired(many,k,4,[],null,100);
+  check('more hearing students than class 1 holds is rejected',p.code==='size'&&p.hearing===true);
+  const one=st.map((s,i)=>({...s,hearing:i===7}));const r1=solveSplit(one,{k,maxSchools:4,seed:3});
+  check('a single hearing student is placed in class 1',r1.assign[7]===0);}
+
 process.exit(failed?1:0);

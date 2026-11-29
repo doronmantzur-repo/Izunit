@@ -119,6 +119,7 @@ tr.sel td{background:var(--accent-soft)}
 .pk{font-size:.7rem;font-weight:700;width:1.5em;height:1.5em;display:inline-grid;place-items:center;border-radius:4px;background:var(--line);color:var(--muted)}
 .pk.y{background:var(--good-soft);color:var(--good)}
 .pk.none{background:var(--bad-soft);color:var(--bad);width:auto;padding:0 4px}
+.hear{display:inline-grid;place-items:center;font-size:.7rem;font-weight:700;min-width:1.5em;height:1.5em;border-radius:4px;background:var(--accent-soft);color:var(--accent);vertical-align:middle}
 .pk.must{outline:1.5px solid var(--accent);outline-offset:0}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .empty{text-align:center;padding:48px 16px;color:var(--muted)}
