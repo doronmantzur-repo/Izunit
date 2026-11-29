@@ -79,4 +79,18 @@ check('35% with 4 schools per class passes for this data',checkShare(st,k,4,35).
   const blockO=st.map((s,i)=>({...s,origin:[0,1,2,3,4].includes(i)?'ג':''}));
   check('a hearing group with more of one origin than a class may hold is rejected',planRequired(blockO.map((s,i)=>({...s,hearing:i<3})),k,4,[],null,100).code==='origin');}
 
+// minimum 5 from a school in a class (schools with fewer than 5 overall are exempt), with every other hard rule
+{const tot=new Map();st.forEach(x=>tot.set(x.school,(tot.get(x.school)||0)+1));
+  const two=st.map((x,i)=>({...x,origin:i%9===0?'א':'',hearing:[3,40,75].includes(i)}));
+  for(const [label,arr,opts] of [['alone',st,{}],['with 35%, origin spread, hearing class and a personal constraint',two,{maxShare:35,required:[{i:60,picks:[0,1]}]}]]){
+    const res=solveSplit(arr,{k,maxSchools:4,minGroup:5,seed:5,...opts});const e=evaluateSplit(arr,res.assign,k);
+    const groups=e.classes.flatMap(c=>{const m=new Map();c.forEach(i=>m.set(arr[i].school,(m.get(arr[i].school)||0)+1));return [...m].filter(([X])=>tot.get(X)>=5).map(([X,v])=>v);});
+    const countedMin=Math.max(...e.classes.map(c=>{const m=new Map();c.forEach(i=>m.set(arr[i].school,(m.get(arr[i].school)||0)+1));return [...m].filter(([X,v])=>tot.get(X)>=5||v>2).length;}));
+    const top=Math.max(...e.classes.map(c=>{const m=new Map();c.forEach(i=>m.set(arr[i].school,(m.get(arr[i].school)||0)+1));return Math.max(...m.values());}));
+    const out=arr.filter((x,i)=>x.hearing&&res.assign[i]!==0).length;
+    const ok=Math.min(...groups)>=5&&countedMin<=4&&out===0&&(!opts.maxShare||top<=shareCap(arr.length,k,35));
+    check(`minimum 5 per school, ${label}: smallest group ${Math.min(...groups)}, counted schools ${countedMin}`,ok,`first ${(e.first/e.n*100).toFixed(1)}%  any ${(e.any/e.n*100).toFixed(1)}%`);}
+  check('a school that cannot split into groups of 7..10 is rejected',checkShare(st,k,4,35,7).code==='min');
+  check('minimum 5 with 35% and 4 schools passes for this data',checkShare(st,k,4,35,5).ok);}
+
 process.exit(failed?1:0);
