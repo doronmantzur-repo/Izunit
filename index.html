@@ -6,7 +6,8 @@
 <title>חלוקה לכיתות</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@500;700;900&family=Assistant:wght@400;600;700&display=swap">
-<link rel="stylesheet" href="css/styles.css">
+<!-- bump ?v= on every release so browsers fetch the new files instead of a cached copy -->
+<link rel="stylesheet" href="css/styles.css?v=2026-11-29">
 </head>
 <body>
 <div class="wrap">
@@ -26,7 +27,8 @@
       </label>
       <label class="f" for="k">מספר כיתות<input type="number" id="k" min="2" max="20" value="7"></label>
       <label class="f" for="pct">יעד בחירה ראשונה (%)<input type="number" id="pct" min="0" max="100" value="70"></label>
-      <label class="f" for="maxs">מקס' בתי ספר בכיתה<input type="number" id="maxs" min="1" max="30" value="4"></label>
+      <label class="f" for="maxs" title="בית ספר עם 1–2 תלמידות בכיתה לא נספר">מקס' בתי ספר בכיתה<input type="number" id="maxs" min="1" max="30" value="4"></label>
+      <label class="f" for="share">מקס' מבי"ס אחד בכיתה (%)<input type="number" id="share" min="1" max="100" value="35"></label>
       <label class="f" for="bal">איזון בתי ספר בכיתה<select id="bal"><option value="0">ללא</option><option value="8">בינוני</option><option value="20" selected>גבוה</option><option value="40">מקסימלי</option></select></label>
       <button class="primary go" id="go">צור 5 אפשרויות</button>
     </div>
@@ -49,7 +51,7 @@
   <section id="results"></section>
 </div>
 <script src="lib/xlsx.full.min.js"></script>
-<script src="js/engine.js"></script>
-<script src="js/app.js"></script>
+<script src="js/engine.js?v=2026-11-29"></script>
+<script src="js/app.js?v=2026-11-29"></script>
 </body>
 </html>

@@ -30,15 +30,35 @@ function requiredBlocks(students,required){
   return [...g.values()].filter(b=>b.length>1);
 }
 
-// assign blocks to classes within class capacity and the school limit (backtracking). returns class per block or null
-function packBlocks(students,blocks,cap,maxS,rnd){
-  const k=cap.length,m=blocks.length,out=new Int32Array(m).fill(-1),load=new Int32Array(k);
+// a school with at most this many students in a class does not count toward the schools-per-class limit
+function smallGroup(){return 2;}
+
+// most students from one school allowed in a class: pct% of the smallest class (so it holds whatever size a class ends up)
+function shareCap(n,k,pct){return Math.floor(Math.floor(n/k)*(pct??100)/100+1e-9);}
+
+// can the per-school cap hold together with the school limit? {ok:true} or {ok:false,code:'class'|'school'|'slots',...}
+function checkShare(students,k,maxS,pct){
+  const n=students.length,lo=Math.floor(n/k),capS=shareCap(n,k,pct);
+  const tot=new Map();students.forEach(s=>tot.set(s.school,(tot.get(s.school)||0)+1));
+  const effMax=Math.min(maxS,tot.size),sm=Math.min(smallGroup(),capS);
+  // a class holds its counted schools (up to capS each) plus small groups of the other schools
+  if(capS*effMax+sm*(tot.size-effMax)<Math.ceil(n/k))return {ok:false,code:'class',size:Math.ceil(n/k),per:capS,schools:effMax};
+  // fewest classes where a school must count: the rest of its students can only sit in small groups
+  let slots=0;
+  for(const [school,t] of tot){if(t>capS*k)return {ok:false,code:'school',school,count:t,max:capS*k};if(t>sm*k)slots+=Math.ceil((t-sm*k)/(capS-sm));}
+  if(slots>k*effMax)return {ok:false,code:'slots',need:slots,have:k*effMax};
+  return {ok:true,capS};
+}
+
+// assign blocks to classes within class capacity, the school limit and the per-school cap (backtracking). returns class per block or null
+function packBlocks(students,blocks,cap,maxS,rnd,capS){
+  const k=cap.length,m=blocks.length,out=new Int32Array(m).fill(-1),load=new Int32Array(k),sm=Math.min(smallGroup(),capS);
   const inCls=Array.from({length:k},()=>new Map());
   const order=[...Array(m).keys()].sort((a,b)=>blocks[b].length-blocks[a].length);
   let nodes=0;
   const go=t=>{
     if(t===m)return true; if(++nodes>200000)return false;
-    const b=blocks[order[t]],schools=[...new Set(b.map(i=>students[i].school))];
+    const b=blocks[order[t]],per=new Map();b.forEach(i=>per.set(students[i].school,(per.get(students[i].school)||0)+1));const schools=[...per.keys()];
     const cs=[...Array(k).keys()];
     if(rnd)for(let i=k-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[cs[i],cs[j]]=[cs[j],cs[i]];}
     const added=c=>schools.filter(X=>!inCls[c].has(X)).length;
@@ -47,27 +67,32 @@ function packBlocks(students,blocks,cap,maxS,rnd){
     for(const c of cs){
       if(load[c]+b.length>cap[c])continue;
       if(load[c]===0){if(emptyTried.has(cap[c]))continue;emptyTried.add(cap[c]);}
-      if(inCls[c].size+added(c)>maxS)continue;
-      load[c]+=b.length;schools.forEach(X=>inCls[c].set(X,(inCls[c].get(X)||0)+1));out[order[t]]=c;
+      let full=0;inCls[c].forEach((v,X)=>{if(v+(per.get(X)||0)>sm)full++;});schools.forEach(X=>{if(!inCls[c].has(X)&&per.get(X)>sm)full++;});
+      if(full>maxS)continue;
+      if(schools.some(X=>(inCls[c].get(X)||0)+per.get(X)>capS))continue;
+      load[c]+=b.length;schools.forEach(X=>inCls[c].set(X,(inCls[c].get(X)||0)+per.get(X)));out[order[t]]=c;
       if(go(t+1))return true;
-      load[c]-=b.length;schools.forEach(X=>{const v=inCls[c].get(X)-1;if(v)inCls[c].set(X,v);else inCls[c].delete(X);});out[order[t]]=-1;
+      load[c]-=b.length;schools.forEach(X=>{const v=inCls[c].get(X)-per.get(X);if(v)inCls[c].set(X,v);else inCls[c].delete(X);});out[order[t]]=-1;
     }
     return false;};
   return go(0)?out:null;
 }
 
-// check the personal constraints can be met. {ok:true,blocks,blockCls} or {ok:false,code:'size'|'schools'|'pack',...}
-function planRequired(students,k,maxS,required,rnd){
+// check the personal constraints can be met. {ok:true,blocks,blockCls} or {ok:false,code:'size'|'schools'|'share'|'pack',...}
+function planRequired(students,k,maxS,required,rnd,pct){
   const n=students.length,lo=Math.floor(n/k),extra=n-lo*k;
   const cap=Array.from({length:k},(_,c)=>lo+(c<extra?1:0));
-  const blocks=requiredBlocks(students,required);
+  const blocks=requiredBlocks(students,required),capS=shareCap(n,k,pct);
   for(const block of blocks){
     if(block.length>cap[0])return {ok:false,code:'size',block,cap:cap[0]};
-    const schools=new Set(block.map(i=>students[i].school)).size;
+    const per=new Map();block.forEach(i=>per.set(students[i].school,(per.get(students[i].school)||0)+1));
+    const schools=[...per.values()].filter(v=>v>Math.min(smallGroup(),capS)).length;
     if(schools>maxS)return {ok:false,code:'schools',block,schools};
+    const most=Math.max(...per.values());
+    if(most>capS)return {ok:false,code:'share',block,count:most,capS};
   }
   // the deterministic pass is the one the UI validates with, so a valid plan is never lost to random order
-  const blockCls=(rnd&&packBlocks(students,blocks,cap,maxS,rnd))||packBlocks(students,blocks,cap,maxS,null);
+  const blockCls=(rnd&&packBlocks(students,blocks,cap,maxS,rnd,capS))||packBlocks(students,blocks,cap,maxS,null,capS);
   return blockCls?{ok:true,blocks,blockCls}:{ok:false,code:'pack'};
 }
 
@@ -75,9 +100,10 @@ function planRequired(students,k,maxS,required,rnd){
 function flowAmounts(D,allowed,pin){
   const {S,k,total,cap,n,sch}=D; const N=S+k+2, src=S+k, snk=S+k+1;
   const rem=Int32Array.from(total),free=Int32Array.from(cap);let need=n;
-  for(let i=0;i<n;i++)if(pin[i]>=0){rem[sch[i]]--;free[pin[i]]--;need--;}
+  const pinXC=new Int32Array(k*S);
+  for(let i=0;i<n;i++)if(pin[i]>=0){rem[sch[i]]--;free[pin[i]]--;need--;pinXC[pin[i]*S+sch[i]]++;}
   const C=Array.from({length:N},()=>new Int32Array(N));
-  for(let X=0;X<S;X++){C[src][X]=rem[X];for(let c=0;c<k;c++)if(allowed[c*S+X])C[X][S+c]=1e9;}
+  for(let X=0;X<S;X++){C[src][X]=rem[X];for(let c=0;c<k;c++)C[X][S+c]=Math.max(0,(allowed[c*S+X]?D.capS:D.small)-pinXC[c*S+X]);}
   for(let c=0;c<k;c++)C[S+c][snk]=free[c];
   let flow=0; const prev=new Int32Array(N);
   while(true){prev.fill(-1);prev[src]=src;const q=[src];
@@ -88,7 +114,7 @@ function flowAmounts(D,allowed,pin){
     flow+=b;}
   if(flow<need)return null;
   const amt=Array.from({length:S},()=>new Int32Array(k));
-  for(let X=0;X<S;X++)for(let c=0;c<k;c++)if(allowed[c*S+X])amt[X][c]=C[S+c][X];
+  for(let X=0;X<S;X++)for(let c=0;c<k;c++)amt[X][c]=C[S+c][X];
   return amt;
 }
 
@@ -112,7 +138,9 @@ function placeByAmounts(D,amt,prevCls,rnd,pin){
 // inner: SA over students with a fixed school pattern (hard), fixed class sizes (swaps only). Locked students (personal constraints) never move.
 // lex: never trade a first choice or a student's only friend for balance (used for the final balance polish)
 function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
-  const {n,k,S,A,O,sch,ach,ori,ch,f1,hasAny,chosenBy,achShare,oriShare,locked}=D; const lo=Math.floor(n/k),hi=Math.ceil(n/k);
+  const {n,k,S,A,O,sch,ach,ori,ch,f1,hasAny,chosenBy,achShare,oriShare,locked,capS,small}=D; const lo=Math.floor(n/k),hi=Math.ceil(n/k);
+  // a school counted in class c (pattern) may hold up to capS there; any other school only a small group
+  const lim=(c,X)=>allowed[c*S+X]?capS:small;
   const cls=Int32Array.from(cls0), size=new Int32Array(k);
   const achCnt=Array.from({length:k},()=>new Int32Array(A)),oriCnt=Array.from({length:k},()=>new Int32Array(O));
   const members=Array.from({length:k},()=>[]),pos=new Int32Array(n);
@@ -154,17 +182,20 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
     let b=-1;
     if(rnd()<0.7){const pool=(rnd()<0.75||!chosenBy[i].length)?ch[i]:chosenBy[i];if(pool.length)b=cls[pool[Math.floor(rnd()*pool.length)]];}
     if(b<0||b===a){b=Math.floor(rnd()*k);if(b===a)continue;}
-    if(!allowed[b*S+X])continue;
-    if(rnd()<0.2&&size[a]>lo&&size[b]<hi){move(i,b);const nc=cost();if(nc<=cur||rnd()<Math.exp((cur-nc)/T)){cur=nc;track();}else move(i,a);continue;}
+    const canAddB=schCnt[b][X]<lim(b,X);
+    if(rnd()<0.2&&size[a]>lo&&size[b]<hi){if(schCnt[b][X]>=lim(b,X))continue;move(i,b);const nc=cost();if(nc<=cur||rnd()<Math.exp((cur-nc)/T)){cur=nc;track();}else move(i,a);continue;}
     const mb=members[b];let j=-1;
-    for(let t=0;t<10;t++){const q=mb[Math.floor(rnd()*mb.length)];if(!locked[q]&&allowed[a*S+sch[q]]){j=q;break;}}
+    for(let t=0;t<10;t++){const q=mb[Math.floor(rnd()*mb.length)];const Y=sch[q];if(!locked[q]&&(Y===X||(canAddB&&schCnt[a][Y]<lim(a,Y)))){j=q;break;}}
     if(j<0)continue;
     move(i,b);move(j,a);const nc=cost();
     if(nc<=cur||rnd()<Math.exp((cur-nc)/T)){cur=nc;track();}else{move(j,b);move(i,a);}
   }
   // restore best, then a repair pass for students with no choice (swaps, 3-cycles, longer chains)
   for(let i=0;i<n;i++)if(cls[i]!==best.cls[i])move(i,best.cls[i]);
-  const key=()=>none*1e7+Math.max(0,firstTarget-first)*100-first*2-any;
+  // a move that pushes a school group over the cap is never kept
+  const capOver=()=>{let o=0;for(let c=0;c<k;c++)for(let X=0;X<S;X++){const l=lim(c,X);if(schCnt[c][X]>l)o+=schCnt[c][X]-l;}return o;};
+  const canAdd=(c,X)=>schCnt[c][X]<lim(c,X);
+  const key=()=>capOver()*1e12+none*1e7+Math.max(0,firstTarget-first)*100-first*2-any;
   // v can leave its class without leaving a classmate who relies on v alone
   const canLeave=v=>{for(const w of chosenBy[v])if(cls[w]===cls[v]&&stH[w]===1)return false;return true;};
   // chain: i moves a->b, then one student per class moves on (each into a class where she has a friend) until someone fills the gap in a
@@ -175,7 +206,7 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
       for(let t=0;t<mx.length&&!found;t++){const v=mx[(t+off)%mx.length];
         if(v===i||locked[v]||!canLeave(v))continue;
         for(const j of ch[v]){const y=cls[j];
-          if(y===x||!allowed[y*S+sch[v]])continue;
+          if(y===x||!canAdd(y,sch[v]))continue;
           if(y===a){par[a]=x;mover[a]=v;found=true;break;}
           if(par[y]===-2){par[y]=x;mover[y]=v;q.push(y);}}}}
     if(!found)return false;
@@ -188,21 +219,21 @@ function inner(D,allowed,cls0,iters,rnd,firstTarget,lex){
   while(improved&&none>0&&rounds<10){improved=false;rounds++;
     const unhappy=[];for(let i=0;i<n;i++)if(hasAny[i]&&!stA[i])unhappy.push(i);
     for(const i of unhappy){ if(stA[i]||locked[i])continue; const a=cls[i],X=sch[i]; let done=false;
-      const targets=[...new Set(ch[i].map(j=>cls[j]))].filter(b=>b!==a&&allowed[b*S+X]);
+      const targets=[...new Set(ch[i].map(j=>cls[j]))].filter(b=>b!==a&&canAdd(b,X));
       for(const b of targets){ if(done)break; const k0=key();
         // 2-swap
-        for(const j of members[b].slice()){ if(locked[j]||!allowed[a*S+sch[j]])continue;
+        for(const j of members[b].slice()){ if(locked[j]||(sch[j]!==X&&!canAdd(a,sch[j])))continue;
           move(i,b);move(j,a); if(key()<k0){done=true;improved=true;break;} move(j,b);move(i,a);}
         if(done)break;
         // 3-cycle i:a->b, j:b->c, l:c->a
         for(let c=0;c<k&&!done;c++){ if(c===a||c===b)continue;
-          for(const j of members[b].slice()){ if(done)break; if(locked[j]||!allowed[c*S+sch[j]])continue;
-            for(const l of members[c].slice()){ if(locked[l]||!allowed[a*S+sch[l]])continue;
+          for(const j of members[b].slice()){ if(done)break; if(locked[j]||!canAdd(c,sch[j]))continue;
+            for(const l of members[c].slice()){ if(locked[l]||!canAdd(a,sch[l]))continue;
               move(i,b);move(j,c);move(l,a); if(key()<k0){done=true;improved=true;break;}
               move(l,c);move(j,b);move(i,a);}}}
         for(let t=0;t<4&&!done;t++)if(chainFix(i,b)){done=true;improved=true;}
         // or bring one of i's friends over to her class
-        for(const j of ch[i]){if(done)break;if(cls[j]!==b||locked[j]||!allowed[a*S+sch[j]])continue;for(let t=0;t<2&&!done;t++)if(chainFix(j,a)){done=true;improved=true;}}
+        for(const j of ch[i]){if(done)break;if(cls[j]!==b||locked[j]||!canAdd(a,sch[j]))continue;for(let t=0;t<2&&!done;t++)if(chainFix(j,a)){done=true;improved=true;}}
       }
     }
   }
@@ -219,23 +250,29 @@ function solveSplit(students,opts){
   const firstTarget=Array.from(D.f1).filter(x=>x>=0).length;
   const budget=opts.budget||1.0; // scales work
   // personal constraints: each block is pinned to one class; the outer search may relocate it
-  const plan=planRequired(students,k,maxS,opts.required,rnd);
+  const share=checkShare(students,k,maxS,opts.maxShare);
+  if(!share.ok)throw new Error('school share cannot be met: '+share.code);
+  D.capS=share.capS; D.small=Math.min(smallGroup(),D.capS);
+  const plan=planRequired(students,k,maxS,opts.required,rnd,opts.maxShare);
   if(!plan.ok)throw new Error('personal constraints cannot be met: '+plan.code);
   const blocks=plan.blocks; let curBC=plan.blockCls;
   D.locked=new Uint8Array(n);blocks.forEach(b=>b.forEach(i=>{D.locked[i]=1;}));
   const pinOf=bc=>{const p=new Int32Array(n).fill(-1);blocks.forEach((b,t)=>b.forEach(i=>{p[i]=bc[t];}));return p;};
-  const forcedOf=bc=>{const f=new Uint8Array(k*S);blocks.forEach((b,t)=>b.forEach(i=>{f[bc[t]*S+sch[i]]=1;}));return f;};
+  // a pinned block makes its school count in a class only when it brings more than a small group
+  const forcedOf=bc=>{const cnt=new Int32Array(k*S);blocks.forEach((b,t)=>b.forEach(i=>{cnt[bc[t]*S+sch[i]]++;}));return Uint8Array.from(cnt,v=>v>D.small?1:0);};
   // school affinity (how many choices link X and Y), first choice weighted
   const aff=Array.from({length:S},()=>new Float64Array(S));
   for(let i=0;i<n;i++)ch[i].forEach((j,t)=>{const w=(students[i].choices[0]===j)?3:1;aff[sch[i]][sch[j]]+=w;aff[sch[j]][sch[i]]+=w;});
   // ---- initial pattern ----
   const effMax=Math.min(maxS,S);
-  let allowed=forcedOf(curBC);
-  {
+  const buildPattern=()=>{
+    const allowed=forcedOf(curBC);
     // copies per school: proportional to size, at least 1, total = k*effMax
     const slots=k*effMax; const copies=new Int32Array(S);
     const forcedCnt=new Int32Array(S);for(let c=0;c<k;c++)for(let X=0;X<S;X++)forcedCnt[X]+=allowed[c*S+X];
-    for(let X=0;X<S;X++)copies[X]=Math.max(1,Math.ceil(total[X]/D.cap[0]),forcedCnt[X]);
+    // schools small enough to sit in small groups everywhere need no counted place; the outer search may still add one
+    const minFull=X=>total[X]>k*D.small?Math.ceil((total[X]-k*D.small)/Math.max(1,D.capS-D.small)):0;
+    for(let X=0;X<S;X++)copies[X]=total[X]<=D.small?forcedCnt[X]:Math.min(k,Math.max(1,Math.ceil(total[X]/D.cap[0]),minFull(X),forcedCnt[X]));
     let used=copies.reduce((a,b)=>a+b,0);
     const ordBig=[...Array(S).keys()].sort((x,y)=>total[y]-total[x]);
     if(D.wS>0){
@@ -243,7 +280,7 @@ function solveSplit(students,opts){
       const ideal=D.cap[0]/effMax;
       while(used<slots){let bx=-1,bv=0;for(const X of ordBig){const per=total[X]/copies[X];if(copies[X]<k&&per>=ideal*0.6&&per>bv){bv=per;bx=X;}}if(bx<0)break;copies[bx]++;used++;}
     }
-    while(used<slots){let moved=false;for(const X of ordBig){if(used>=slots)break;if(copies[X]<k&&total[X]>=copies[X]*2){copies[X]++;used++;moved=true;}}if(!moved)break;}
+    while(used<slots){let moved=false;for(const X of ordBig){if(used>=slots)break;if(copies[X]>0&&copies[X]<k&&total[X]>=copies[X]*2){copies[X]++;used++;moved=true;}}if(!moved)break;}
     // assign copies to classes: big schools first, each copy to the class with fewest schools (random tie), prefer classes holding affine schools
     const nS=new Int32Array(k);for(let c=0;c<k;c++)for(let X=0;X<S;X++)nS[c]+=allowed[c*S+X];
     const order=[...Array(S).keys()].sort((x,y)=>copies[y]-copies[x]||total[y]-total[x]||rnd()-0.5);
@@ -251,10 +288,13 @@ function solveSplit(students,opts){
       let bc=-1,bv=-Infinity;
       for(let c=0;c<k;c++){if(allowed[c*S+X]||nS[c]>=effMax)continue;let v=-10*nS[c]+rnd();for(let Y=0;Y<S;Y++)if(allowed[c*S+Y])v+=aff[X][Y]/(total[Y]+1);if(v>bv){bv=v;bc=c;}}
       if(bc<0)break; allowed[bc*S+X]=1;nS[bc]++;}}
-  }
-  let amt=flowAmounts(D,allowed,pinOf(curBC));
-  if(!amt){ // fall back: allow everything (cap cannot be met) — should not happen often
+    return allowed;};
+  // tight limits can defeat one greedy pass, so try several random patterns
+  let allowed,amt=null;
+  for(let t=0;t<40&&!amt;t++){allowed=buildPattern();amt=flowAmounts(D,allowed,pinOf(curBC));}
+  if(!amt){ // fall back: allow every school everywhere (breaks the school limit, which the report then shows)
     allowed.fill(1);amt=flowAmounts(D,allowed,pinOf(curBC));}
+  if(!amt)throw new Error('school share cannot be met');
   let cls=placeByAmounts(D,amt,null,rnd,pinOf(curBC));
   const innerIters=Math.round(60000*budget);
   let curRes=inner(D,allowed,cls,innerIters*2,rnd,firstTarget);
@@ -333,11 +373,12 @@ function evaluateSplit(students,assign,k){
   const classes=Array.from({length:k},()=>[]);assign.forEach((c,i)=>classes[c].push(i));
   return {first,any,n,per,classes};
 }
-function scoreSplit(students,assign,k,maxS){
-  const e=evaluateSplit(students,assign,k);const n=students.length;
-  const exc=e.classes.reduce((t,c)=>t+Math.max(0,new Set(c.map(i=>students[i].school)).size-maxS),0);
+function scoreSplit(students,assign,k,maxS,pct){
+  const e=evaluateSplit(students,assign,k);const n=students.length,capS=shareCap(n,k,pct),sm=Math.min(smallGroup(),capS);
+  const exc=e.classes.reduce((t,c)=>{const m=new Map();c.forEach(i=>m.set(students[i].school,(m.get(students[i].school)||0)+1));
+    let x=Math.max(0,[...m.values()].filter(v=>v>sm).length-maxS);m.forEach(v=>{if(v>capS)x+=v-capS;});return t+x;},0);
   // ranking: school limit, then students left without any choice, then first choices (the first-choice % is only a report threshold)
   const missing=students.filter((s,i)=>s.choices.some(c=>c>=0&&c<n)&&!e.per[i].some(Boolean)).length;
   return {score:-1e9*exc-1e6*missing+1e3*e.first,everyoneHasChoice:missing===0};
 }
-if(typeof module!=='undefined')module.exports={solveSplit,evaluateSplit,scoreSplit,planRequired};
+if(typeof module!=='undefined')module.exports={solveSplit,evaluateSplit,scoreSplit,planRequired,checkShare,shareCap,smallGroup};

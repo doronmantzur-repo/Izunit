@@ -29,7 +29,7 @@ h3{font-family:var(--display);font-weight:700;font-size:1.1rem;margin:0}
 .sub{color:var(--muted);margin:4px 0 0;max-width:70ch}
 header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px}
 .panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:18px}
-.controls{display:grid;grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) auto;gap:14px;align-items:end}
+.controls{display:grid;grid-template-columns:minmax(0,2fr) repeat(5,minmax(0,1fr)) auto;gap:14px;align-items:end}
 @media (max-width:860px){.controls{grid-template-columns:1fr 1fr}.controls .drop{grid-column:1/-1}.controls .go{grid-column:1/-1}}
 label.f{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:.85rem;color:var(--muted)}
 select,input[type=number],input[type=text]{font:inherit;font-size:1.05rem;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%;font-variant-numeric:tabular-nums}
